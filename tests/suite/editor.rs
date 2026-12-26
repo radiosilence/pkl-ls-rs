@@ -6,11 +6,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use lsp_types::{Position, TextEdit};
+use indexmap::IndexMap;
+use lsp_types::{CompletionItem, Position, TextEdit, Url};
 use pkl_ls::{
     features::{Client, Request},
     syntax::{Encoding, Node},
-    workspace::{File, Place, Settings, Workspace},
+    workspace::{File, Place, Project, ProjectMetadata, Settings, Workspace},
 };
 use tempfile::TempDir;
 
@@ -37,7 +38,10 @@ impl Editor {
         workspace.set_folders(vec![folder.path().to_owned()]);
         Self {
             workspace,
-            client: Client::default(),
+            client: Client {
+                snippets: true,
+                ..Client::default()
+            },
             path: folder.path().join("main.pkl"),
             folder,
             caret: Position::default(),
@@ -64,6 +68,31 @@ impl Editor {
         path
     }
 
+    /// Goes back to a file that was written, with the caret just after the start of some text.
+    pub fn open(&mut self, name: &str, text: &str) {
+        self.path = self.folder().join(name);
+        let file = self.request().file;
+        let offset = file.text().find(text).expect("the text is there") + 1;
+        self.caret = file.position(offset, Encoding::Utf16);
+    }
+
+    /// Everything that was written.
+    pub fn files(&self) -> Vec<&File> {
+        let mut files = self.workspace.files();
+        files.retain(|file| file.is_editable());
+        files
+    }
+
+    /// A position as `name:line:column`, both counted from 1.
+    pub fn name_of(&self, uri: &Url, position: Position) -> String {
+        let folder = Url::from_directory_path(self.folder()).unwrap();
+        let name = uri
+            .as_str()
+            .strip_prefix(folder.as_str())
+            .unwrap_or(uri.as_str());
+        format!("{name}:{}:{}", position.line + 1, position.character + 1)
+    }
+
     /// Writes a zip archive.
     pub fn archive(&self, name: &str, entries: &[(&str, &str)]) -> PathBuf {
         let path = self.folder().join(name);
@@ -85,6 +114,20 @@ impl Editor {
             modulepath,
             ..Settings::default()
         });
+    }
+
+    /// Makes a directory a project that was synced.
+    pub fn sync(&mut self, directory: &str, metadata: ProjectMetadata) {
+        let directory = self.folder().join(directory);
+        self.workspace.set_projects([Project {
+            directory,
+            metadata,
+            resolved: IndexMap::new(),
+        }]);
+    }
+
+    pub fn completion(&self) -> Vec<CompletionItem> {
+        self.request().completion(self.caret)
     }
 
     pub fn request(&self) -> Request<'_> {
@@ -112,7 +155,7 @@ impl Editor {
     }
 }
 
-fn trim_indent(text: &str) -> String {
+pub fn trim_indent(text: &str) -> String {
     let text = text.strip_prefix('\n').unwrap_or(text);
     let indent = text.len() - text.trim_start_matches(' ').len();
     let lines: Vec<_> = text

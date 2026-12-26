@@ -1,4 +1,9 @@
 //! Tests of what this server does that pkl-lsp does not.
 
+mod changes;
+mod completion;
+mod hierarchy;
+mod reading;
 mod references;
 mod rename;
+mod structure;

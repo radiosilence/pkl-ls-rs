@@ -1,13 +1,13 @@
 //! References and highlights.
 
 use lsp_types::DocumentHighlightKind;
-use pkl_ls::workspace::{File, Place};
+use pkl_ls::workspace::Place;
 
 use crate::editor::Editor;
 
 /// Each reference as `file:line:column`, counted from one.
 fn references(editor: &Editor) -> Vec<String> {
-    let files: Vec<&File> = editor.workspace.files().collect();
+    let files = editor.workspace.files();
     let mut found: Vec<_> = editor
         .request()
         .references(editor.caret, &files, true)

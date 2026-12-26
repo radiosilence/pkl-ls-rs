@@ -13,7 +13,7 @@ mod printer;
 mod token;
 mod tree;
 
-pub use lexer::is_identifier;
+pub use lexer::{is_identifier, is_identifier_part};
 
 /// Which version of Pkl's grammar the output is written for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

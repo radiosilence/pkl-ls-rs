@@ -264,7 +264,8 @@ fn is_identifier_start(c: char) -> bool {
     matches!(c, '_' | '$') || is_single_unit(c) && unicode_ident::is_xid_start(c)
 }
 
-fn is_identifier_part(c: char) -> bool {
+/// Whether a name can have a character in it, other than as its first.
+pub fn is_identifier_part(c: char) -> bool {
     c == '$' || is_single_unit(c) && (unicode_ident::is_xid_continue(c) || is_ignorable(c))
 }
 

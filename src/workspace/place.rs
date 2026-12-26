@@ -37,7 +37,7 @@ const NESTED: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'*')
     .remove(b'_');
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Place {
     /// A module of the standard library, by its name.
     Stdlib(Box<str>),
@@ -235,7 +235,8 @@ impl Place {
     }
 }
 
-fn relative(from: &[String], to: &[String]) -> Option<String> {
+/// The way from one path to another, taken apart.
+pub(super) fn relative(from: &[String], to: &[String]) -> Option<String> {
     let shared = from.iter().zip(to).take_while(|(a, b)| a == b).count();
     let up = std::iter::repeat_n("..", from.len() - shared);
     let path = up

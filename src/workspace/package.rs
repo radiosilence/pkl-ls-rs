@@ -41,6 +41,11 @@ impl PackageUri {
         })
     }
 
+    /// What every version of the package has in common: `package://host/path`.
+    pub fn name(&self) -> String {
+        format!("package://{}{}", self.authority, self.path)
+    }
+
     pub fn with_sha256(&self, sha256: Option<String>) -> Self {
         Self {
             sha256,
@@ -71,11 +76,7 @@ impl PackageUri {
 
 impl fmt::Display for PackageUri {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "package://{}{}@{}",
-            self.authority, self.path, self.version
-        )
+        write!(f, "{}@{}", self.name(), self.version)
     }
 }
 
@@ -138,6 +139,28 @@ pub fn cache_directories() -> Vec<PathBuf> {
 }
 
 impl Workspace {
+    /// Every package that was downloaded, by name and with the newest version first.
+    pub fn downloaded_packages(&self) -> Vec<PackageUri> {
+        let mut packages = Vec::new();
+        for cache in &self.caches {
+            for (directory, is_encoded) in [("package-2", true), ("package-1", false)] {
+                find_packages(
+                    &cache.join(directory),
+                    "package:/",
+                    is_encoded,
+                    &mut packages,
+                );
+            }
+        }
+        packages.sort_by(|a, b| {
+            let names = a.name().cmp(&b.name());
+            let versions = b.version.partial_cmp(&a.version);
+            names.then(versions.unwrap_or(std::cmp::Ordering::Equal))
+        });
+        packages.dedup();
+        packages
+    }
+
     /// The directory a package was unpacked from, if it was downloaded.
     pub fn package_root(&self, package: &PackageUri) -> Option<Place> {
         let cached = |extension: &str| {
@@ -159,6 +182,23 @@ impl Workspace {
     }
 }
 
+/// Finds the packages below a directory of a cache, whose path begins with their host.
+fn find_packages(directory: &Path, uri: &str, is_encoded: bool, found: &mut Vec<PackageUri>) {
+    let entries = fs::read_dir(directory).into_iter().flatten().flatten();
+    for entry in entries {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let name = if is_encoded { decode_path(&name) } else { name };
+        let uri = format!("{uri}/{name}");
+        if name.contains('@') {
+            found.extend(PackageUri::parse(&uri));
+        } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            find_packages(&entry.path(), &uri, is_encoded, found);
+        }
+    }
+}
+
 /// Spells a path without the characters that Windows reserves, as Pkl does.
 fn encode_path(path: &str) -> String {
     let mut encoded = String::with_capacity(path.len());
@@ -172,6 +212,33 @@ fn encode_path(path: &str) -> String {
         }
     }
     encoded
+}
+
+/// The path that was encoded as another.
+fn decode_path(encoded: &str) -> String {
+    let mut path = String::with_capacity(encoded.len());
+    let mut rest = encoded;
+    while let Some((before, code)) = rest.split_once('(') {
+        path.push_str(before);
+        if let Some(after) = code.strip_prefix('(') {
+            path.push('(');
+            rest = after;
+            continue;
+        }
+        let char = code.split_once(')').and_then(|(code, after)| {
+            let char = char::from_u32(u32::from_str_radix(code, 16).ok()?)?;
+            Some((char, after))
+        });
+        let Some((char, after)) = char else {
+            // Pkl did not write this.
+            path.push('(');
+            rest = code;
+            continue;
+        };
+        path.push(char);
+        rest = after;
+    }
+    path + rest
 }
 
 #[cfg(test)]
@@ -210,5 +277,7 @@ mod tests {
     #[test]
     fn reserved_characters_are_encoded() {
         assert_eq!(encode_path("localhost:80/a(b"), "localhost(3a)80/a((b");
+        assert_eq!(decode_path("localhost(3a)80/a((b"), "localhost:80/a(b");
+        assert_eq!(decode_path("a(zz)b(3a"), "a(zz)b(3a");
     }
 }

@@ -82,12 +82,13 @@ impl<'a> Fix<'a> {
     }
 }
 
-/// Where a modifier goes among others, and what is no modifier after them all.
+/// Where the formatter puts a modifier among others, and what is no modifier after them all.
 fn order(kind: Kind) -> u8 {
     match kind {
-        Kind::Abstract | Kind::Open | Kind::Fixed | Kind::Const => 0,
-        Kind::Hidden | Kind::Local => 1,
-        Kind::External => 2,
-        _ => 3,
+        Kind::Abstract | Kind::Open => 0,
+        Kind::External => 1,
+        Kind::Local | Kind::Hidden => 2,
+        Kind::Fixed | Kind::Const => 3,
+        _ => 4,
     }
 }

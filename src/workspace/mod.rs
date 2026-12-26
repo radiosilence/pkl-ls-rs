@@ -95,10 +95,12 @@ impl Workspace {
             .expect("an id is made with its file")
     }
 
-    /// Every module that was read so far.
-    pub fn files(&self) -> impl Iterator<Item = &File> {
+    /// Every module that was read so far, by place.
+    pub fn files(&self) -> Vec<&File> {
         let ids: Vec<_> = self.by_place.borrow().values().copied().collect();
-        ids.into_iter().map(|id| self.file(id))
+        let mut files: Vec<_> = ids.into_iter().map(|id| self.file(id)).collect();
+        files.sort_unstable_by(|a, b| a.place.cmp(&b.place));
+        files
     }
 
     /// The module at a place, or `None` if there is none or it is yet to arrive.
@@ -409,7 +411,7 @@ impl Workspace {
     }
 
     /// The path of something from the root of the module path that it is in.
-    fn path_on_modulepath(&self, place: &Place) -> Option<String> {
+    pub(super) fn path_on_modulepath(&self, place: &Place) -> Option<String> {
         let roots = match place {
             Place::Disk(_) | Place::Archive { .. } => self.modulepath_of(place),
             _ => return None,

@@ -1,6 +1,9 @@
 //! From the URI in an import to the module it names.
 
-use super::{Dependency, File, Matches, PackageUri, Place, Project, Uri, Workspace, split_scheme};
+use super::{
+    Dependency, File, Matches, PackageUri, Place, Project, Uri, Workspace, place::relative,
+    split_scheme,
+};
 
 impl Workspace {
     /// The place that `uri`, written in `from`, names. There may be no module there.
@@ -62,7 +65,7 @@ impl Workspace {
     }
 
     /// The root of the dependency that `@foo/bar.pkl` is in, and the rest of the path.
-    fn dependency_of<'u>(
+    pub fn dependency_of<'u>(
         &self,
         uri: &'u str,
         from: &File,
@@ -75,6 +78,53 @@ impl Workspace {
         let dependencies = self.dependencies(&from.place, project)?;
         let dependency: &Dependency = dependencies.get(name)?;
         Some((self.dependency_root(dependency)?, path))
+    }
+
+    /// The URI to import a module by from another, as short as it can be.
+    pub fn uri_between(&self, from: &File, to: &Place) -> String {
+        self.dependency_uri(from, to)
+            .or_else(|| self.relative_uri(&from.place, to))
+            .or_else(|| {
+                let path = self.path_on_modulepath(to)?;
+                Some(format!("modulepath:/{path}"))
+            })
+            .or_else(|| {
+                let Place::Archive { entry, .. } = to else {
+                    return None;
+                };
+                let package = &self.package_of(to)?.package_uri;
+                Some(format!("{package}#/{entry}"))
+            })
+            .unwrap_or_else(|| to.uri())
+    }
+
+    /// `@foo/bar.pkl`, for a module of something that the project of `from` depends on.
+    fn dependency_uri(&self, from: &File, to: &Place) -> Option<String> {
+        let dependencies = self.dependencies(&from.place, self.project_of(&from.place))?;
+        dependencies.iter().find_map(|(name, dependency)| {
+            let path = self.dependency_root(dependency)?.path_to(to)?;
+            (!path.starts_with("..")).then(|| format!("@{name}/{path}"))
+        })
+    }
+
+    /// The path to a module from another that is beside it, on or off the module path.
+    pub fn relative_uri(&self, from: &Place, to: &Place) -> Option<String> {
+        let path = match (self.path_on_modulepath(from), self.path_on_modulepath(to)) {
+            (None, None) => from.parent()?.path_to(to)?,
+            (Some(from), Some(to)) => {
+                let parts = |path: &str| path.split('/').map(str::to_owned).collect::<Vec<_>>();
+                let mut directory = parts(&from);
+                directory.pop();
+                relative(&directory, &parts(&to))?
+            }
+            _ => return None,
+        };
+        // A name after an `@` would be that of a dependency.
+        Some(if path.starts_with('@') {
+            format!("./{path}")
+        } else {
+            path
+        })
     }
 
     /// The modules that a pattern in `from` matches, or `None` for a URI that cannot be one.

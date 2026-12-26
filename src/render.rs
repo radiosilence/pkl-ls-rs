@@ -18,6 +18,30 @@ pub fn identifier(name: &str) -> Cow<'_, str> {
     }
 }
 
+/// What a string of one line has between its quotes, which `hashes` come before, to say something.
+pub fn string_contents(value: &str, hashes: &str) -> String {
+    let mut contents = String::with_capacity(value.len());
+    let mut rest = value.chars().peekable();
+    while let Some(char) = rest.next() {
+        let escaped = match char {
+            '\n' => "n",
+            '\r' => "r",
+            '\t' => "t",
+            // With hashes, these only mean something before others.
+            '"' if hashes.is_empty() => "\"",
+            '\\' if hashes.is_empty() || rest.peek() == Some(&'#') => "\\",
+            char => {
+                contents.push(char);
+                continue;
+            }
+        };
+        contents.push('\\');
+        contents.push_str(hashes);
+        contents.push_str(escaped);
+    }
+    contents
+}
+
 /// `name: Type`, or `_`.
 pub fn parameter(parameter: Node<'_>) -> String {
     match parameter.identifier() {
@@ -135,6 +159,12 @@ mod tests {
         ] {
             assert_eq!(identifier(name), expected);
         }
+    }
+
+    #[test]
+    fn strings_are_escaped_as_their_quotes_need() {
+        assert_eq!(string_contents("a\"b\\c\n", ""), r#"a\"b\\c\n"#);
+        assert_eq!(string_contents("a\"b\\c\n", "#"), r##"a"b\c\#n"##);
     }
 
     #[test]

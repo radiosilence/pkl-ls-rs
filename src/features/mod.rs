@@ -1,13 +1,27 @@
 //! What an editor can ask about a module.
 
+mod calls;
+mod completion;
 mod definition;
+mod diagnostics;
 mod edits;
+mod formatting;
+mod hierarchy;
+mod hints;
 mod hover;
+mod implement;
+mod links;
 mod markdown;
+mod moves;
+mod origin;
 mod references;
 mod rename;
 mod signature;
+mod signature_help;
+mod structure;
 mod subject;
+mod symbols;
+mod tokens;
 
 use std::ops::Range;
 
@@ -19,9 +33,14 @@ use crate::{
     workspace::{File, Workspace},
 };
 
+pub use completion::resolve_completion;
+pub use diagnostics::DOWNLOAD_PACKAGE;
+pub use moves::{Move, follow_moves};
 pub use references::{Mention, Role};
 pub use rename::RenameError;
 pub use subject::{Subject, Target};
+pub use symbols::workspace_symbols;
+pub use tokens::legend;
 
 /// What an editor can do, and how it wants to be answered.
 #[derive(Clone, Debug, Default)]
@@ -29,6 +48,8 @@ pub struct Client {
     pub encoding: Encoding,
     /// Whether links in documentation run `pkl.open.file` in the editor. They are URIs otherwise.
     pub opens_files_by_command: bool,
+    /// Whether text to insert can say where the caret goes next.
+    pub snippets: bool,
     /// Whether edits can say which version of a document they are for.
     pub versioned_edits: bool,
 }

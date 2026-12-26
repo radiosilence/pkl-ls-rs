@@ -38,7 +38,7 @@ pub use annotations::Deprecation;
 pub use base::Base;
 pub use constraints::Value;
 pub use definitions::Substitution;
-pub use imports::Import;
+pub use imports::{Import, infer_name};
 pub use members::Members;
 pub use reference::Referenced;
 pub use scope::{Element, Lookup, Scope, Step};

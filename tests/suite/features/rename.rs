@@ -1,20 +1,13 @@
 //! Renaming.
 
 use lsp_types::PrepareRenameResponse;
-use pkl_ls::{
-    features::RenameError,
-    workspace::{File, Place},
-};
+use pkl_ls::{features::RenameError, workspace::Place};
 
 use crate::editor::{Editor, apply};
 
 /// Renames what the caret is on, and gives the text of every file by its name.
 fn rename(editor: &Editor, name: &str) -> Result<Vec<(String, String)>, RenameError> {
-    let files: Vec<&File> = editor
-        .workspace
-        .files()
-        .filter(|it| it.is_editable())
-        .collect();
+    let files = editor.files();
     let edit = editor.request().rename(editor.caret, name, &files)?;
     let mut renamed: Vec<_> = edit
         .changes
