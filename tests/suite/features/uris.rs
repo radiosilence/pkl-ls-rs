@@ -76,6 +76,7 @@ fn a_dependency_is_replaced_whole() {
     let project = editor.workspace.projects().next().unwrap();
     let resolved = serde_json::json!({ "type": "remote", "uri": uri });
     let project = pkl_ls::workspace::Project {
+        text: String::new(),
         directory: project.directory.clone(),
         metadata: project.metadata.clone(),
         resolved: [(uri.to_owned(), serde_json::from_value(resolved).unwrap())].into(),
