@@ -218,6 +218,11 @@ impl Client {
         messages.map(str::to_owned).collect()
     }
 
+    /// Waits until the problems in a document are these.
+    pub fn expect_problems(&mut self, uri: &str, expected: &[&str]) {
+        while self.problems(uri) != expected {}
+    }
+
     /// The next message by some method.
     pub fn expect(&mut self, method: &str) -> Value {
         self.wait(method, |message| message["method"] == method)

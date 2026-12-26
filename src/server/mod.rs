@@ -69,6 +69,8 @@ struct Server {
     found: Option<Found>,
     /// When files were last looked at for changes, if nothing tells of those.
     refreshed: Option<Instant>,
+    /// The settings that `initialize` came with, which count where there are no others.
+    defaults: serde_json::Value,
     has_settings: bool,
     started: Instant,
     sync: projects::Sync,
@@ -138,6 +140,7 @@ impl Server {
             fetching: 0,
             found: None,
             refreshed: None,
+            defaults: serde_json::Value::Null,
             has_settings: false,
             started: Instant::now(),
             sync: projects::Sync::default(),
@@ -155,9 +158,9 @@ impl Server {
         self.set_folders(folders.iter().filter_map(directory).collect());
         self.watch();
         self.ask_for_settings();
+        self.defaults = params.initialization_options.unwrap_or_default();
         if !self.abilities.has_configuration {
-            let options = params.initialization_options.unwrap_or_default();
-            self.take_all_settings(&options);
+            self.take_settings(&serde_json::Value::Null);
         }
     }
 

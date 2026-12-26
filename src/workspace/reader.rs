@@ -210,8 +210,8 @@ impl Workspace {
 /// name of a command is no path.
 fn in_directories(command: &ReaderCommand, directories: &[PathBuf]) -> ReaderCommand {
     let resolve = |path: &str| {
-        let found = directories.iter().map(|directory| directory.join(path));
-        let found = found.clone().find(|path| path.exists()).or(found.last());
+        let paths: Vec<_> = directories.iter().map(|it| it.join(path)).collect();
+        let found = paths.iter().find(|path| path.exists()).or(paths.first());
         found.map_or(path.to_owned(), |path| {
             normalize_path(&path.to_string_lossy())
         })

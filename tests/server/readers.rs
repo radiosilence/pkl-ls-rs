@@ -57,6 +57,7 @@ fn reader(served: &str) -> Value {
 fn start(readers: Value) -> Client {
     let setup = Setup {
         settings: json!({ "pkl.externalModuleReaders": readers }),
+        options: json!({ "extendedClientCapabilities": {} }),
         ..Setup::default()
     };
     setup.start()
@@ -113,12 +114,11 @@ fn a_reader_that_does_not_work_is_reported() {
 fn readers_are_started_anew_when_the_settings_change() {
     let mut client = start(json!({ "animals": reader("other") }));
     let main = client.open("main.pkl", MAIN);
-    let problems = client.problems(&main);
-    assert_eq!(problems, ["Cannot resolve import."]);
+    client.expect_problems(&main, &["Cannot resolve import."]);
     client.settings = json!({ "pkl.externalModuleReaders": { "animals": reader("animals") } });
     client.notify(
         "workspace/didChangeConfiguration",
         json!({ "settings": null }),
     );
-    while !client.problems(&main).is_empty() {}
+    client.expect_problems(&main, &[]);
 }

@@ -231,6 +231,7 @@ fn what_a_reader_does_not_have_is_not_found() {
     let mut editor = with_settings("fixture", "fixture");
     let text = "import \"fixture:/animals/no<caret>pe.pkl\"";
     assert!(modules(&mut editor, text).is_empty());
+    let text = "nope = import(\"fixture:/animals/nope.pkl\")";
     assert_eq!(problems(&mut editor, text), ["Cannot resolve import."]);
 }
 
@@ -277,10 +278,7 @@ fn problems(editor: &mut Editor, text: &str) -> Vec<String> {
             return problems;
         }
         // Nothing is wrong with what is still on its way.
-        assert!(
-            !problems.iter().any(|it| it != "Import is unused"),
-            "{problems:?}"
-        );
+        assert!(problems.is_empty(), "{problems:?}");
     }
 }
 

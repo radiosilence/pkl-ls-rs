@@ -70,6 +70,19 @@ fn an_editor_that_keeps_the_settings_to_itself_is_answered_anyway() {
     assert!(hover.to_string().contains("foo: Int"), "{hover}");
 }
 
+/// Zed asks an extension for the settings, and most have none for a server they do not know.
+#[test]
+fn settings_can_come_with_the_start() {
+    let setup = Setup {
+        options: json!({ "pkl": { "modulepath": ["lib"] } }),
+        ..Setup::default()
+    };
+    setup.write("lib/shared.pkl", "x = 1");
+    let mut client = setup.start();
+    let uri = client.open("main.pkl", "foo = import(\"modulepath:/shared.pkl\")");
+    client.expect_problems(&uri, &[]);
+}
+
 #[test]
 fn it_says_what_it_can_do() {
     let client = Setup::default().start();

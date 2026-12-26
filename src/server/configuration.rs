@@ -49,13 +49,17 @@ impl Server {
 
     /// Takes the settings from an object that has them all, with one for each part of a name.
     pub(super) fn take_all_settings(&mut self, all: &Value) {
-        self.set_settings(|section| {
-            all.pointer(&format!("/{}", section.replace('.', "/")))
-                .cloned()
-        });
+        self.set_settings(|section| in_object(all, section));
     }
 
     fn set_settings(&mut self, value: impl Fn(&str) -> Option<Value>) {
+        // An editor may ask its extension for a server's settings, and one that was not written
+        // for this server has none. What came with `initialize` still says what a user wants.
+        let value = |section: &str| {
+            value(section)
+                .filter(|value| !value.is_null())
+                .or_else(|| in_object(&self.defaults, section))
+        };
         let folders = self.workspace.folders();
         let settings = Settings {
             cli: read::<PathBuf>(CLI_PATH, &value)
@@ -92,6 +96,12 @@ impl Server {
         self.offer_sync();
         self.answer_waiting();
     }
+}
+
+/// A setting in an object that has an object for each part of a name but the last.
+fn in_object(all: &Value, section: &str) -> Option<Value> {
+    all.pointer(&format!("/{}", section.replace('.', "/")))
+        .cloned()
 }
 
 /// `pkl/actionableNotification`, a message with buttons that run commands in the editor.
@@ -139,8 +149,7 @@ impl Server {
 
 /// A setting, or `None` if it is not set or not what it should be.
 fn read<T: DeserializeOwned>(section: &str, value: impl Fn(&str) -> Option<Value>) -> Option<T> {
-    let value = value(section).filter(|value| !value.is_null())?;
-    serde_json::from_value(value)
+    serde_json::from_value(value(section)?)
         .inspect_err(|error| tracing::warn!("{section} cannot be read: {error}"))
         .ok()
 }
