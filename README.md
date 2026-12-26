@@ -166,6 +166,25 @@ language-servers = ["pkls"]
 
 Apple's extension only starts a server that is a Java program, so it cannot run this one.
 
+## On the command line
+
+```sh
+pkls check              # the problems of every module here
+pkls check --strict     # exit with 1 for warnings and hints too
+pkls fmt                # format every module here
+pkls fmt --check        # list those that are not formatted
+```
+
+Both take files and directories, and leave out what git ignores. They exit with 1 if they find something and with 2 if they cannot run. `pkls check` reports what an editor shows, one line for each problem that starts with `path:line:column`, and fetches what is imported from `https:` and `hk:`. It does not evaluate anything, so a constraint that depends on more than literals is left to `pkl eval`.
+
+`pkls check --sync` runs `pkl` first, to find out what projects depend on and download it. Without it, `check` knows what was synced before, here or in an editor. `--annotate` writes problems as GitHub Actions reads them, so in a workflow:
+
+```yaml
+- run: pkls check --sync --annotate
+```
+
+`pkls fmt` writes what `pkl format` does, and `pkls fmt -` formats standard input.
+
 ## Settings
 
 | Setting | |
@@ -178,7 +197,7 @@ Apple's extension only starts a server that is a Java program, so it cannot run 
 
 They are read through `workspace/configuration`, or from the `initializationOptions` for an editor that does not answer that.
 
-`// noinspection TypeMismatch` on the line above turns a kind of problem off there. The kinds are `UnresolvedElement`, `TypeMismatch`, `UnsupportedFeature` and `ExternalReaderError`, and a quick fix writes the comment.
+`// noinspection TypeMismatch` on the line above turns warnings and hints of a kind off there; errors are always reported. The kinds are `UnresolvedElement`, `TypeMismatch`, `UnsupportedFeature` and `ExternalReaderError`, and a quick fix writes the comment.
 
 The commands `pkl.syncProjects` and `pkl.downloadPackage` are offered to editors whose Pkl extension does not have them.
 

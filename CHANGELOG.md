@@ -5,6 +5,7 @@
 ### Added
 
 - **Imports from `hk:` work without a setting** where [hk](https://hk.jdx.dev) is installed: its modules are read with `hk read`, so an `hk.pkl` has completion, types and navigation. pkl-lsp reports such imports as missing.
+- **`pkls check` and `pkls fmt`** report problems and format modules without an editor, for a terminal, a git hook or CI. `check` can write its findings as GitHub Actions annotations.
 
 ## 0.1.1
 

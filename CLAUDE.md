@@ -32,7 +32,7 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 
 - `mise run check`: everything CI checks but the advisory audit. `mise run fast` takes seconds and is what the hooks in `hk.pkl` run.
 - `tests/snippets/` holds pkl-lsp's and Pkl's own test files, unchanged. An answer that differs from theirs on purpose is listed, with its reason, beside the test that reads them, and an entry that no longer differs fails too.
-- `tests/suite/upstream/` is pkl-lsp's test classes, and `tests/suite/features/` what this server adds. Both ask the library. `tests/server/` starts the program and speaks to it as an editor does. No test uses the network, or a `pkl` that is installed.
+- `tests/suite/upstream/` is pkl-lsp's test classes, and `tests/suite/features/` what this server adds. Both ask the library. `tests/server/` starts the program and speaks to it as an editor does, and `tests/command.rs` runs its commands. No test uses the network, or a `pkl` that is installed.
 - `tests/bench.py` times this server against pkl-lsp. [BENCHMARKS.md](BENCHMARKS.md) has the results.
 
 ## Layout
@@ -45,6 +45,7 @@ One loop in `src/server/` owns every module and answers from them in turn. Whate
 - `analysis/`: what names mean and what types expressions have, computed when asked for and kept until the next change. `scope.rs` walks outwards from a name, `query.rs` finds the type of what it stands for there, `expected.rs` what type would fit, and `relations.rs` compares types.
 - `diagnostics/`: one file for each kind of problem, with its fixes.
 - `features/`: one file for each question an editor can ask, answered by a method of `Request`.
+- `command/`: `pkls check` and `pkls fmt`, which use the same library without a server. `fetch.rs` gets what either wants from the web or a reader.
 - `sync/`: asks `pkl` about projects, and keeps the answers. `readers/`: runs external readers and speaks their protocol.
 
 ## Invariants

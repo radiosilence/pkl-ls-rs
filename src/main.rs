@@ -1,24 +1,40 @@
-//! The command line: serves the protocol over standard input and output.
+//! The command line: serves the protocol over standard input and output, or checks and formats
+//! modules.
 
-use std::process::ExitCode;
+use std::{io::IsTerminal, process::ExitCode};
 
 use anyhow::Result;
-use clap::Parser;
+use clap::{CommandFactory, Parser, Subcommand};
 use lsp_server::Connection;
+use pkl_ls::command::{self, Check, Fmt};
 use tracing_subscriber::{filter::LevelFilter, prelude::*};
 
-/// Runs a language server for Pkl that speaks over standard input and output.
+/// A language server for Pkl. An editor runs it without a command, or with `lsp`.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
     /// Log what is done, and not only what goes wrong.
-    #[arg(long)]
+    #[arg(long, global = true)]
     verbose: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Speak the language server protocol over standard input and output
+    Lsp,
+    /// Report the problems of modules, and exit with 1 if there are errors
+    Check(Check),
+    /// Format modules
+    #[command(visible_alias = "format")]
+    Fmt(Fmt),
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    // The protocol has standard output, so the log goes to standard error, which editors keep.
+    // Standard output has the protocol or what a command found, so the log goes to standard
+    // error, which editors keep.
     let log = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
         .with_ansi(false)
@@ -29,11 +45,22 @@ fn main() -> ExitCode {
             LevelFilter::WARN
         });
     tracing_subscriber::registry().with(log).init();
-    match serve() {
-        Ok(()) => ExitCode::SUCCESS,
+    let result = match cli.command {
+        // Nobody types the protocol.
+        None if std::io::stdin().is_terminal() => Cli::command()
+            .print_help()
+            .map_err(Into::into)
+            .map(|()| true),
+        None | Some(Command::Lsp) => serve().map(|()| true),
+        Some(Command::Check(check)) => command::run(|| check.run()),
+        Some(Command::Fmt(fmt)) => command::run(|| fmt.run()),
+    };
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(error) => {
             eprintln!("pkls: {error:#}");
-            ExitCode::FAILURE
+            ExitCode::from(2)
         }
     }
 }

@@ -188,6 +188,14 @@ impl Workspace {
         spec
     }
 
+    /// How to start the reader that has something, or `None` if none does.
+    pub fn command_for(&self, want: &Want) -> Option<ReaderCommand> {
+        match want {
+            Want::Reader(reader) => self.reader_command(reader),
+            Want::Module(place) | Want::Listing(place) => self.reader_command(&place.reader()?),
+        }
+    }
+
     /// How to start a reader.
     pub fn reader_command(&self, reader: &Reader) -> Option<ReaderCommand> {
         let Some(project) = &reader.project else {

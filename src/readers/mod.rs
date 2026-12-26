@@ -12,10 +12,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use thiserror::Error;
 
-use crate::workspace::{Element, ReaderCommand, ReaderKind, Spec};
+use crate::{
+    sync::on_path,
+    workspace::{Element, ReaderCommand, ReaderKind, Spec},
+};
 use message::{Answer, Question};
 use process::Process;
 
@@ -36,6 +40,19 @@ pub enum ReaderError {
     /// What the reader itself says went wrong.
     #[error("{0}")]
     Refused(String),
+}
+
+/// The readers of modules that are part of installed programs with a scheme of their own.
+pub fn installed() -> IndexMap<String, ReaderCommand> {
+    // hk, which runs git hooks, passes this to Pkl itself when it evaluates its configuration.
+    let hk = on_path("hk").map(|path| ReaderCommand {
+        executable: path.to_string_lossy().into_owned(),
+        arguments: Some(vec!["read".into()]),
+        working_dir: None,
+    });
+    hk.map(|command| ("hk".into(), command))
+        .into_iter()
+        .collect()
 }
 
 /// The readers that were needed so far, with one process for all that are started the same way.

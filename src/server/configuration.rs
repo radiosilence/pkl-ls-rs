@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
 use lsp_types::{
     Command, ConfigurationItem, ConfigurationParams, MessageType, notification::Notification,
     request::WorkspaceConfiguration,
@@ -11,11 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{Server, outbox::Question};
-use crate::{
-    format::GrammarVersion,
-    sync::on_path,
-    workspace::{ReaderCommand, Settings},
-};
+use crate::{format::GrammarVersion, readers, sync::on_path, workspace::Settings};
 
 pub(super) const CLI_PATH: &str = "pkl.cli.path";
 const GRAMMAR_VERSION: &str = "pkl.formatter.grammarVersion";
@@ -84,7 +79,7 @@ impl Server {
                 .collect(),
             excluded_directories: read(EXCLUDED, &value).unwrap_or_default(),
             readers: read(READERS, &value).unwrap_or_default(),
-            known_readers: known_readers(),
+            known_readers: readers::installed(),
         };
         tracing::debug!(?settings, "took the settings");
         self.has_settings = true;
@@ -150,19 +145,6 @@ impl Server {
                 }],
             });
     }
-}
-
-/// The readers of programs that are installed and have a scheme of their own.
-fn known_readers() -> IndexMap<String, ReaderCommand> {
-    // hk, which runs git hooks, passes this to Pkl itself when it evaluates its configuration.
-    let hk = on_path("hk").map(|path| ReaderCommand {
-        executable: path.to_string_lossy().into_owned(),
-        arguments: Some(vec!["read".into()]),
-        working_dir: None,
-    });
-    hk.map(|command| ("hk".into(), command))
-        .into_iter()
-        .collect()
 }
 
 /// A setting, or `None` if it is not set or not what it should be.

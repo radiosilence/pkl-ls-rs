@@ -1,26 +1,15 @@
 //! What takes too long to wait for, done on threads that tell of it when they are done.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
-    readers::{ReaderError, Readers},
+    fetch,
+    readers::Readers,
     sync::{Cli, CliError, Synced, sync},
-    workspace::{
-        Delivery, Found, PackageUri, Place, Project, ReaderCommand, Uri, Want, discover, read_text,
-    },
+    workspace::{Delivery, Found, PackageUri, Project, ReaderCommand, Want, discover},
 };
-
-/// How long a module from the web can take.
-const TIMEOUT: Duration = Duration::from_secs(10);
-
-/// How many modules are got at the same time.
-const WORKERS: usize = 8;
 
 /// What became of a job.
 pub enum Event {
@@ -80,12 +69,13 @@ impl Jobs {
         let origin = Origin::Readers(self.stops);
         let fetch = Box::new(move || {
             let Some(command) = command else {
-                return Event::Fetched(Some(fetch_from_web(want)), Origin::Web);
+                return Event::Fetched(Some(fetch::from_web(want)), Origin::Web);
             };
-            let delivery = readers.upgrade().map(|it| ask_reader(&it, &command, want));
+            let delivery = readers.upgrade();
+            let delivery = delivery.map(|it| fetch::from_reader(&it, &command, want));
             Event::Fetched(delivery, origin)
         });
-        if self.fetches.send(fetch).is_ok() && self.workers < WORKERS {
+        if self.fetches.send(fetch).is_ok() && self.workers < fetch::WORKERS {
             self.workers += 1;
             let (queue, sender) = (self.queue.clone(), self.sender.clone());
             spawn("fetch", move || {
@@ -140,59 +130,4 @@ fn spawn(name: &str, run: impl FnOnce() + Send + 'static) {
     if let Err(error) = thread.spawn(run) {
         tracing::error!(%error, name, "cannot start a thread");
     }
-}
-
-fn fetch_from_web(want: Want) -> Delivery {
-    match want {
-        Want::Module(place) => {
-            let text = match &place {
-                Place::Https(uri) => fetch(uri)
-                    .inspect_err(|error| tracing::warn!(%uri, "cannot fetch a module: {error:#}"))
-                    .ok(),
-                _ => None,
-            };
-            Delivery::Module(place, text)
-        }
-        // Only a reader has these, and there is none.
-        Want::Listing(place) => Delivery::Listing(place, Vec::new()),
-        Want::Reader(reader) => Delivery::Reader(reader, Err("It is not declared any more".into())),
-    }
-}
-
-fn ask_reader(readers: &Readers, command: &ReaderCommand, want: Want) -> Delivery {
-    let warn = |uri: &Uri, error: &ReaderError| tracing::warn!(%uri, "a reader failed: {error}");
-    match want {
-        Want::Module(Place::External { uri, project }) => {
-            let text = readers
-                .read(command, &uri.scheme, &uri.to_string())
-                .inspect_err(|error| warn(&uri, error));
-            Delivery::Module(Place::External { uri, project }, text.ok())
-        }
-        Want::Listing(Place::External { uri, project }) => {
-            let elements = readers
-                .list(command, &uri.scheme, &uri.to_string())
-                .inspect_err(|error| warn(&uri, error));
-            let directory = Place::External { uri, project };
-            Delivery::Listing(directory, elements.unwrap_or_default())
-        }
-        Want::Reader(reader) => {
-            let spec = readers.spec(command, reader.kind, &reader.scheme);
-            Delivery::Reader(reader, spec.map_err(|error| error.to_string()))
-        }
-        want => fetch_from_web(want),
-    }
-}
-
-/// Gets a module, following redirects only to where it is as safe from changes on the way.
-fn fetch(uri: &Uri) -> anyhow::Result<String> {
-    static CLIENT: LazyLock<reqwest::Result<reqwest::blocking::Client>> = LazyLock::new(|| {
-        reqwest::blocking::Client::builder()
-            .https_only(true)
-            .timeout(TIMEOUT)
-            .user_agent("pkls")
-            .build()
-    });
-    let client = CLIENT.as_ref()?;
-    let response = client.get(uri.to_string()).send()?.error_for_status()?;
-    Ok(read_text(response)?)
 }

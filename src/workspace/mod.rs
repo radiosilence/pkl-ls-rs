@@ -40,7 +40,7 @@ pub use discover::{Found, discover};
 pub use file::File;
 pub use glob::{MAX_MATCHES, Matches};
 pub use package::{PackageMetadata, PackageUri, cache_directory};
-pub use place::Place;
+pub use place::{Place, normal_path};
 pub use project::{
     Dependency, PROJECT_FILE, Project, ProjectMetadata, ReaderCommand, ResolvedDependency,
 };
