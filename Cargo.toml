@@ -1,6 +1,6 @@
 [package]
 name = "pkls"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "A language server for Pkl: diagnostics, completion, navigation, renaming and formatting in one binary"
 # The vendored grammar and standard library are Apple's, under Apache-2.0.
