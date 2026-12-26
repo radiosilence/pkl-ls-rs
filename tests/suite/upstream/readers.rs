@@ -104,6 +104,8 @@ fn answer(workspace: &mut Workspace) -> bool {
                     ["bird.eagle", "bird.owl", "fish.carp"]
                         .map(|name| element(name, false))
                         .to_vec()
+                } else if &*uri.scheme == "odd" {
+                    vec![element("big cat.pkl", false)]
                 } else {
                     let paths = MODULES
                         .iter()
@@ -329,6 +331,13 @@ fn schemes_and_paths_of_readers_are_offered() {
         let text = format!("import \"{typed}<caret>\"");
         assert_eq!(offered(&mut editor, &text), expected, "{typed}");
     }
+
+    let mut editor = with_settings("odd", "odd");
+    assert_eq!(
+        offered(&mut editor, "import \"odd:/<caret>\""),
+        ["big%20cat.pkl"]
+    );
+    assert_eq!(editor.completion()[0].label, "big cat.pkl");
 
     let mut editor = with_settings("names", "names");
     let schemes = offered(&mut editor, "import \"<caret>\"");

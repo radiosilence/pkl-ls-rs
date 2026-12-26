@@ -5,8 +5,9 @@ use lsp_types::{CompletionItem, CompletionItemKind};
 use super::items::{Items, Rank};
 use crate::{
     analysis::{Bindings, Type, TypeKind},
+    features::uri_text::contents_for,
     render,
-    syntax::{Kind, Node},
+    syntax::Node,
 };
 
 impl<'a> Items<'_, 'a> {
@@ -16,10 +17,8 @@ impl<'a> Items<'_, 'a> {
             .request
             .analysis
             .expected_type(string, &Bindings::default());
-        let quote = string.child_of(Kind::Quote).map_or("\"", Node::text);
-        let hashes = &quote[..quote.len() - 1];
         for (value, detail) in self.literals_of(&expected) {
-            let contents = render::string_contents(&value, hashes);
+            let contents = contents_for(string, &value);
             let item = CompletionItem {
                 label: value,
                 kind: Some(CompletionItemKind::ENUM_MEMBER),

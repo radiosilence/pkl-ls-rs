@@ -57,6 +57,9 @@ const OBJECT: &[Keyword] = &[
     keyword("when", "when ($1) {\n  $2\n}", "When generator"),
 ];
 
+/// What can come after `local` in an object, where it is not a property.
+const LOCAL_IN_OBJECT: &[Keyword] = &[keyword("function", "function $1($2) = $3", "Method")];
+
 /// What both a module and a class can define.
 const MEMBER: &[Keyword] = &[
     keyword("abstract", "abstract ", "Modifier"),
@@ -112,8 +115,8 @@ impl Items<'_, '_> {
         self.add_keywords(TYPE);
     }
 
-    pub fn add_object_keywords(&mut self) {
-        self.add_keywords(OBJECT);
+    pub fn add_object_keywords(&mut self, is_local: bool) {
+        self.add_keywords(if is_local { LOCAL_IN_OBJECT } else { OBJECT });
     }
 
     pub fn add_class_keywords(&mut self) {

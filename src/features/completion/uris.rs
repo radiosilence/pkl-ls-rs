@@ -3,32 +3,17 @@
 use std::ops::Range;
 
 use lsp_types::{CompletionItem, CompletionItemKind};
-use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
+use percent_encoding::percent_decode_str;
 
 use super::items::{Items, Rank};
 use crate::{
-    features::origin::Origin,
+    features::{
+        origin::Origin,
+        uri_text::{contents_for, encode, escape_pattern},
+    },
     syntax::Node,
     workspace::{PROJECT_FILE, PackageUri, Place, split_scheme},
 };
-
-/// What has to be escaped in a path that is part of a whole URI.
-const SEGMENT: &AsciiSet = &CONTROLS
-    .add(b' ')
-    .add(b'"')
-    .add(b'#')
-    .add(b'%')
-    .add(b'<')
-    .add(b'>')
-    .add(b'?')
-    .add(b'[')
-    .add(b'\\')
-    .add(b']')
-    .add(b'^')
-    .add(b'`')
-    .add(b'{')
-    .add(b'|')
-    .add(b'}');
 
 /// Schemes to begin with, and whether modules of one can be imported by a pattern.
 const SCHEMES: &[(&str, bool)] = &[
@@ -41,6 +26,7 @@ const SCHEMES: &[(&str, bool)] = &[
 
 /// The URI in a string that a caret is in.
 struct Uri<'a> {
+    string: Node<'a>,
     /// What there is before the caret.
     typed: &'a str,
     /// Where it is in the module.
@@ -48,6 +34,27 @@ struct Uri<'a> {
     /// Where all of the URI ends.
     end: usize,
     is_glob: bool,
+}
+
+impl<'a> Uri<'a> {
+    /// What there is after the caret.
+    fn rest(&self) -> &'a str {
+        &self.string.tree().text()[self.range.end..self.end]
+    }
+
+    /// Where the part of the path that the caret is in ends.
+    fn segment_end(&self) -> usize {
+        let rest = self.rest();
+        self.range.end + rest.find('/').unwrap_or(rest.len())
+    }
+
+    /// Where the scheme ends that the caret is in, with the slashes after it.
+    fn scheme_end(&self) -> usize {
+        let whole = &self.string.tree().text()[self.range.start..self.end];
+        split_scheme(whole).map_or(self.segment_end(), |(_, rest)| {
+            self.end - rest.trim_start_matches('/').len()
+        })
+    }
 }
 
 impl<'a> Items<'_, 'a> {
@@ -58,6 +65,7 @@ impl<'a> Items<'_, 'a> {
         };
         let contents = string.string_contents();
         let uri = Uri {
+            string,
             typed: &self.request.file.text()[contents.start..offset],
             range: contents.start..offset,
             end: contents.end,
@@ -83,7 +91,7 @@ impl<'a> Items<'_, 'a> {
                         self.add_paths(&uri, &[root], path, true);
                     }
                 }
-                None => self.add_packages(uri.typed, uri.range.start..uri.end),
+                None => self.add_packages(uri.typed, uri.range.start, uri.rest()),
             },
             "modulepath" => {
                 let root = workspace.modulepath(workspace.project_of(place));
@@ -169,7 +177,7 @@ impl<'a> Items<'_, 'a> {
                         kind: Some(CompletionItemKind::KEYWORD),
                         ..CompletionItem::default()
                     };
-                    let item = self.replacing(item, uri.range.clone(), scheme);
+                    let item = self.replacing(item, uri.range.start..uri.scheme_end(), scheme);
                     self.push(Rank::Keyword, item);
                 }
             }
@@ -182,7 +190,7 @@ impl<'a> Items<'_, 'a> {
                     ..CompletionItem::default()
                 };
                 let text = item.label.clone();
-                let item = self.replacing(item, uri.range.clone(), text);
+                let item = self.replacing(item, uri.range.start..uri.segment_end(), text);
                 self.push(Rank::Near, item);
             }
         }
@@ -219,27 +227,32 @@ impl<'a> Items<'_, 'a> {
         let workspace = self.request.analysis.workspace;
         let (directory, typed) = path.rsplit_once('/').unwrap_or((".", path));
         let directory = format!("{directory}/");
-        let rest = &self.request.file.text()[uri.range.end..uri.end];
-        let end = uri.range.end + rest.find('/').unwrap_or(rest.len());
-        let is_followed = rest.contains('/');
+        let end = uri.segment_end();
+        let is_followed = uri.rest().contains('/');
         for root in from {
             let Some(directory) = workspace.resolve(root, &directory) else {
                 continue;
             };
             for child in workspace.children(&directory) {
-                let name = child.name();
+                // The path of what a reader has is that of its URI, which is encoded.
+                let is_external = matches!(child, Place::External { .. });
+                let name = if is_external {
+                    percent_decode_str(child.name()).decode_utf8_lossy()
+                } else {
+                    child.name().into()
+                };
                 let is_directory = workspace.is_directory(&child);
                 let is_module = name.ends_with(".pkl") || name == PROJECT_FILE;
                 if name.starts_with('.') || !(is_directory || is_module) {
                     continue;
                 }
                 let mut code = if uri.is_glob {
-                    escape_pattern(name)
+                    escape_pattern(&name)
                 } else {
-                    name.to_owned()
+                    name.to_string()
                 };
-                if is_encoded {
-                    code = utf8_percent_encode(&code, SEGMENT).to_string();
+                if is_encoded || is_external {
+                    code = encode(&code);
                 }
                 if is_directory && !is_followed {
                     code.push('/');
@@ -249,7 +262,7 @@ impl<'a> Items<'_, 'a> {
                     code.insert_str(0, "./");
                 }
                 let item = CompletionItem {
-                    label: name.to_owned(),
+                    label: name.to_string(),
                     kind: Some(if is_directory {
                         CompletionItemKind::FOLDER
                     } else {
@@ -261,21 +274,10 @@ impl<'a> Items<'_, 'a> {
                     ..CompletionItem::default()
                 };
                 let start = uri.range.end - typed.len();
+                let code = contents_for(uri.string, &code);
                 let item = self.replacing(item, start..end, code);
                 self.push(Rank::Near, item);
             }
         }
     }
-}
-
-/// Keeps what means something in a pattern from doing so. The backslash is one of a string.
-fn escape_pattern(name: &str) -> String {
-    let mut escaped = String::with_capacity(name.len());
-    for char in name.chars() {
-        if "*\\{[?".contains(char) {
-            escaped.push_str("\\\\");
-        }
-        escaped.push(char);
-    }
-    escaped
 }

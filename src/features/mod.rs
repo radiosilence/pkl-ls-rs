@@ -22,6 +22,7 @@ mod structure;
 mod subject;
 mod symbols;
 mod tokens;
+mod uri_text;
 mod urls;
 
 use std::{ops::Range, path::Path};

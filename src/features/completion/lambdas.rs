@@ -5,6 +5,7 @@ use lsp_types::{CompletionItem, CompletionItemKind};
 use super::items::{Items, Rank, places};
 use crate::{
     analysis::{Type, TypeKind},
+    format::is_identifier,
     syntax::Node,
 };
 
@@ -54,7 +55,13 @@ impl<'a> Items<'_, 'a> {
                     let name = definition.name().unwrap_or("param");
                     let mut chars = name.chars();
                     let first = chars.next().map(|char| char.to_ascii_lowercase());
-                    first.into_iter().chain(chars).collect()
+                    let name: String = first.into_iter().chain(chars).collect();
+                    // The type may be called after a keyword, as `Class` is.
+                    if is_identifier(&name) {
+                        name
+                    } else {
+                        "param".into()
+                    }
                 }
                 _ => "param".to_owned(),
             })

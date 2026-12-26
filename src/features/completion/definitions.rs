@@ -59,7 +59,7 @@ impl<'a> Items<'_, 'a> {
                 self.add_methods_to_implement(owner);
                 self.add_class_keywords();
             }
-            _ => self.add_object_keywords(),
+            _ => self.add_object_keywords(object.has_modifier("local")),
         }
         has_elements
     }

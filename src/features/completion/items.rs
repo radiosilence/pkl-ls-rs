@@ -153,7 +153,10 @@ impl<'r, 'a> Items<'r, 'a> {
                 detail: Some(detail.clone()),
                 ..CompletionItem::default()
             };
-            let item = self.with_code(item, &format!("{name_as_code}{chosen}({parameters})"));
+            let item = self.with_code(
+                item,
+                &format!("{}{chosen}({parameters})", escape(&name_as_code)),
+            );
             self.push(rank, self.with_origin(item, method));
         };
         add(&[]);
@@ -248,7 +251,7 @@ fn kind_of(definition: Node<'_>) -> CompletionItemKind {
 /// `${1:a}, ${2:b}`
 pub(super) fn places(names: &[impl AsRef<str>], first: usize) -> String {
     let places = names.iter().zip(first..);
-    let places = places.map(|(name, number)| format!("${{{number}:{}}}", name.as_ref()));
+    let places = places.map(|(name, number)| format!("${{{number}:{}}}", escape(name.as_ref())));
     places.collect::<Vec<_>>().join(", ")
 }
 
