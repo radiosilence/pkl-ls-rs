@@ -57,10 +57,15 @@ impl Check {
     pub fn run(self) -> Result<bool> {
         let paths = absolute(&self.paths)?;
         let modules = modules(&paths)?;
+        let folders = paths.iter().filter_map(|path| match path.is_dir() {
+            true => Some(path.clone()),
+            false => path.parent().map(Path::to_owned),
+        });
+        let folders: Vec<_> = folders.collect();
         let mut workspace = Workspace::default();
         workspace.set_settings(Settings {
-            cli: on_path("pkl"),
-            known_readers: readers::installed(),
+            cli: on_path("pkl", &[]),
+            known_readers: readers::installed(&folders),
             ..Settings::default()
         });
         // An editor may have synced a project along with whatever folder it has open.

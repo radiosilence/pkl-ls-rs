@@ -17,6 +17,9 @@ use crate::workspace::ReaderCommand;
 /// How long a reader can take to answer.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// How long it can take to read a module, which it may have to download a repository for.
+const READING_PATIENCE: Duration = Duration::from_secs(60);
+
 /// How long a reader can take to stop once it was asked to.
 const NOTICE: Duration = Duration::from_secs(3);
 
@@ -76,7 +79,11 @@ impl Process {
     /// Asks something and waits for the answer. After an error there is no use in asking more.
     pub fn ask(&mut self, question: &Question<'_>) -> Result<Answer, ReaderError> {
         self.asked += 1;
-        let deadline = Instant::now() + PATIENCE;
+        let patience = match question {
+            Question::Read(_) => READING_PATIENCE,
+            Question::List(_) | Question::Spec(..) => PATIENCE,
+        };
+        let deadline = Instant::now() + patience;
         // Why nothing can be written shows in what there is, or is not, to read.
         if let Some(questions) = &mut self.questions {
             let _ = questions
@@ -90,7 +97,7 @@ impl Process {
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => return Err(ReaderError::NoReader(error)),
                 Err(RecvTimeoutError::Timeout) => {
-                    let error = format!("it didn't answer within {} seconds", PATIENCE.as_secs());
+                    let error = format!("it didn't answer within {} seconds", patience.as_secs());
                     return Err(ReaderError::NoReader(error));
                 }
                 Err(RecvTimeoutError::Disconnected) => {

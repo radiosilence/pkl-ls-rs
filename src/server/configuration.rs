@@ -63,7 +63,7 @@ impl Server {
         let settings = Settings {
             cli: read::<PathBuf>(CLI_PATH, &value)
                 .filter(|path| !path.as_os_str().is_empty())
-                .or_else(|| on_path("pkl")),
+                .or_else(|| on_path("pkl", &[])),
             grammar_version: match read::<String>(GRAMMAR_VERSION, &value).as_deref() {
                 Some("1") => GrammarVersion::V1,
                 Some("2") | None => GrammarVersion::V2,
@@ -79,12 +79,14 @@ impl Server {
                 .collect(),
             excluded_directories: read(EXCLUDED, &value).unwrap_or_default(),
             readers: read(READERS, &value).unwrap_or_default(),
-            known_readers: readers::installed(),
+            known_readers: readers::installed(folders),
         };
         tracing::debug!(?settings, "took the settings");
         self.has_settings = true;
         if settings != *self.workspace.settings() {
-            let has_other_readers = settings.readers != self.workspace.settings().readers;
+            let before = self.workspace.settings();
+            let has_other_readers = settings.readers != before.readers
+                || settings.known_readers != before.known_readers;
             self.workspace.set_settings(settings);
             if has_other_readers {
                 self.forget_readers();

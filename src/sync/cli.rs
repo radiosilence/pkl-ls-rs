@@ -125,13 +125,25 @@ impl Cli {
 }
 
 /// The program that a shell would run for a command. A directory that is not absolute is left
-/// out, since a program in it could belong to the repository that is open.
-pub fn on_path(command: &str) -> Option<PathBuf> {
+/// out, since a program in it could belong to the repository that is open, and so are those in
+/// the folders in `without`.
+pub fn on_path(command: &str, without: &[PathBuf]) -> Option<PathBuf> {
+    // Either may be written with a link in it.
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let without: Vec<_> = without.iter().map(|folder| real(folder)).collect();
     let name = format!("{command}{}", env::consts::EXE_SUFFIX);
     env::split_paths(&env::var_os("PATH")?)
         .filter(|directory| directory.is_absolute())
         .map(|directory| directory.join(&name))
-        .find(|path| is_executable(path))
+        .find(|path| {
+            // A link in a folder is the folder's, wherever it leads.
+            let places = [path.parent().map(real), Some(real(path))];
+            is_executable(path)
+                && !places
+                    .iter()
+                    .flatten()
+                    .any(|place| without.iter().any(|folder| place.starts_with(folder)))
+        })
 }
 
 #[cfg(unix)]

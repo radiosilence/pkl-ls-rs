@@ -166,7 +166,13 @@ impl<'a> Items<'_, 'a> {
                 .map(|(scheme, is)| ((*scheme).to_owned(), *is));
             let readers = workspace.readers_from(file, analysis.project);
             let external = readers.iter().filter_map(|reader| {
-                let spec = workspace.spec(reader)?.as_ref().ok()?;
+                // Offering a scheme is no reason to start a program that nobody asked for.
+                let spec = if workspace.is_declared(reader) {
+                    workspace.spec(reader)
+                } else {
+                    workspace.heard_spec(reader)
+                };
+                let spec = spec?.as_ref().ok()?;
                 let slash = if spec.has_hierarchical_uris { "/" } else { "" };
                 Some((format!("{}:{slash}", reader.scheme), spec.is_globbable))
             });

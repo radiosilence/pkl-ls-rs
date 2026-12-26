@@ -4,6 +4,7 @@ use std::{
     fs::{OpenOptions, Permissions},
     io::{Write, stdin},
     os::unix::fs::PermissionsExt,
+    path::Path,
 };
 
 use serde_json::{Value, json};
@@ -92,19 +93,17 @@ fn hk_reads_its_modules_where_it_is_installed() {
 
     let setup = setup();
     let starts = setup.folder.path().join("starts");
-    let hk = setup.path.join("hk");
     let script = format!(
         "#!/bin/sh\n[ \"$*\" = read ] || exit 1\necho >> '{}'\nSERVED=hk exec '{}' \
          readers::serve --exact --ignored --nocapture 3>&1 >/dev/null\n",
         starts.display(),
         std::env::current_exe().unwrap().display(),
     );
-    std::fs::create_dir_all(&setup.path).unwrap();
-    std::fs::write(&hk, script).unwrap();
-    std::fs::set_permissions(&hk, Permissions::from_mode(0o755)).unwrap();
+    add_program(&setup.path.join("hk"), &script);
     let mut client = setup.start();
-    let other = client.open("other.pkl", "foo: Int = \"\"\n");
-    assert_eq!(client.problems(&other).len(), 1);
+    let other = client.open("other.pkl", "foo: Int = \"\"\nbar = import(\"\")\n");
+    client.at("textDocument/completion", &other, 1, 14);
+    assert!(!client.problems(&other).is_empty());
     assert!(!starts.exists(), "nothing needed it yet");
     let with = client.open("main.pkl", main);
     client.expect_problems(&with, &[]);
@@ -118,6 +117,29 @@ fn hk_reads_its_modules_where_it_is_installed() {
         json!({ "settings": null }),
     );
     client.expect_problems(&with, &["Cannot resolve import."]);
+}
+
+/// A repository could bring one, and then run anything as soon as it is opened.
+#[test]
+fn hk_is_not_run_from_a_folder_that_is_open() {
+    let mut setup = Setup {
+        options: json!({ "extendedClientCapabilities": {} }),
+        ..Setup::default()
+    };
+    let runs = setup.folder.path().join("runs");
+    let script = format!("#!/bin/sh\necho >> '{}'\n", runs.display());
+    setup.path = setup.workspace().join("bin");
+    add_program(&setup.path.join("hk"), &script);
+    let mut client = setup.start();
+    let main = client.open("main.pkl", "import \"hk:/dog.pkl\"\n\nfoo = dog.sound\n");
+    client.expect_problems(&main, &["Cannot resolve import."]);
+    assert!(!runs.exists());
+}
+
+fn add_program(path: &Path, script: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]

@@ -353,6 +353,9 @@ impl Server {
         for folder in folders.iter().filter(|folder| !known.contains(*folder)) {
             projects.extend(crate::sync::load(folder));
         }
+        let mut settings = self.workspace.settings().clone();
+        settings.known_readers = crate::readers::installed(&folders);
+        self.workspace.set_settings(settings);
         self.workspace.set_folders(folders);
         self.workspace.set_projects(projects);
         self.forget_readers();
