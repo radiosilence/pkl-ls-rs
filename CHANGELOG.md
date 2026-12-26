@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Imports from `hk:` work without a setting** where [hk](https://hk.jdx.dev) is installed: its modules are read with `hk read`, so an `hk.pkl` has completion, types and navigation. pkl-lsp reports such imports as missing.
+
 ## 0.1.1
 
 ### Changed

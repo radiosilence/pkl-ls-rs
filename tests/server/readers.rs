@@ -1,8 +1,9 @@
 //! External readers, which are processes. Here it is this very test program that is one.
 
 use std::{
-    fs::OpenOptions,
+    fs::{OpenOptions, Permissions},
     io::{Write, stdin},
+    os::unix::fs::PermissionsExt,
 };
 
 use serde_json::{Value, json};
@@ -76,6 +77,47 @@ fn a_module_of_a_reader_is_like_any_other() {
     assert_eq!(text, DOG);
     let hover = client.at("textDocument/hover", &main, 2, 12);
     assert!(hover.to_string().contains("It barks."), "{hover}");
+}
+
+#[test]
+fn hk_reads_its_modules_where_it_is_installed() {
+    let setup = || Setup {
+        options: json!({ "extendedClientCapabilities": {} }),
+        ..Setup::default()
+    };
+    let main = "import \"hk:/dog.pkl\"\n\nfoo = dog.sound\n";
+    let mut client = setup().start();
+    let without = client.open("main.pkl", main);
+    client.expect_problems(&without, &["Cannot resolve import."]);
+
+    let setup = setup();
+    let starts = setup.folder.path().join("starts");
+    let hk = setup.path.join("hk");
+    let script = format!(
+        "#!/bin/sh\n[ \"$*\" = read ] || exit 1\necho >> '{}'\nSERVED=hk exec '{}' \
+         readers::serve --exact --ignored --nocapture 3>&1 >/dev/null\n",
+        starts.display(),
+        std::env::current_exe().unwrap().display(),
+    );
+    std::fs::create_dir_all(&setup.path).unwrap();
+    std::fs::write(&hk, script).unwrap();
+    std::fs::set_permissions(&hk, Permissions::from_mode(0o755)).unwrap();
+    let mut client = setup.start();
+    let other = client.open("other.pkl", "foo: Int = \"\"\n");
+    assert_eq!(client.problems(&other).len(), 1);
+    assert!(!starts.exists(), "nothing needed it yet");
+    let with = client.open("main.pkl", main);
+    client.expect_problems(&with, &[]);
+    let hover = client.at("textDocument/hover", &with, 2, 12);
+    assert!(hover.to_string().contains("It barks."), "{hover}");
+
+    // What is declared comes first.
+    client.settings = json!({ "pkl.externalModuleReaders": { "hk": reader("other") } });
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({ "settings": null }),
+    );
+    client.expect_problems(&with, &["Cannot resolve import."]);
 }
 
 #[test]

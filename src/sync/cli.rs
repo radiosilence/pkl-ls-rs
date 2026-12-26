@@ -71,14 +71,6 @@ impl Cli {
         }
     }
 
-    /// The `pkl` that a shell would run.
-    pub fn on_path() -> Option<PathBuf> {
-        let name = format!("pkl{}", env::consts::EXE_SUFFIX);
-        env::split_paths(&env::var_os("PATH")?)
-            .map(|directory| directory.join(&name))
-            .find(|path| is_executable(path))
-    }
-
     fn run<S: AsRef<OsStr>>(
         &self,
         command: &'static str,
@@ -130,6 +122,16 @@ impl Cli {
         self.run("download-package", options.into_iter().chain(packages))
             .map(drop)
     }
+}
+
+/// The program that a shell would run for a command. A directory that is not absolute is left
+/// out, since a program in it could belong to the repository that is open.
+pub fn on_path(command: &str) -> Option<PathBuf> {
+    let name = format!("{command}{}", env::consts::EXE_SUFFIX);
+    env::split_paths(&env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(&name))
+        .find(|path| is_executable(path))
 }
 
 #[cfg(unix)]

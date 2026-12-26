@@ -11,7 +11,11 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{Server, outbox::Question};
-use crate::{format::GrammarVersion, sync::Cli, workspace::Settings};
+use crate::{
+    format::GrammarVersion,
+    sync::on_path,
+    workspace::{ReaderCommand, Settings},
+};
 
 pub(super) const CLI_PATH: &str = "pkl.cli.path";
 const GRAMMAR_VERSION: &str = "pkl.formatter.grammarVersion";
@@ -64,7 +68,7 @@ impl Server {
         let settings = Settings {
             cli: read::<PathBuf>(CLI_PATH, &value)
                 .filter(|path| !path.as_os_str().is_empty())
-                .or_else(Cli::on_path),
+                .or_else(|| on_path("pkl")),
             grammar_version: match read::<String>(GRAMMAR_VERSION, &value).as_deref() {
                 Some("1") => GrammarVersion::V1,
                 Some("2") | None => GrammarVersion::V2,
@@ -79,7 +83,8 @@ impl Server {
                 .filter_map(|path| in_folders(folders, path))
                 .collect(),
             excluded_directories: read(EXCLUDED, &value).unwrap_or_default(),
-            readers: read::<IndexMap<_, _>>(READERS, &value).unwrap_or_default(),
+            readers: read(READERS, &value).unwrap_or_default(),
+            known_readers: known_readers(),
         };
         tracing::debug!(?settings, "took the settings");
         self.has_settings = true;
@@ -145,6 +150,19 @@ impl Server {
                 }],
             });
     }
+}
+
+/// The readers of programs that are installed and have a scheme of their own.
+fn known_readers() -> IndexMap<String, ReaderCommand> {
+    // hk, which runs git hooks, passes this to Pkl itself when it evaluates its configuration.
+    let hk = on_path("hk").map(|path| ReaderCommand {
+        executable: path.to_string_lossy().into_owned(),
+        arguments: Some(vec!["read".into()]),
+        working_dir: None,
+    });
+    hk.map(|command| ("hk".into(), command))
+        .into_iter()
+        .collect()
 }
 
 /// A setting, or `None` if it is not set or not what it should be.

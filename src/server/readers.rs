@@ -13,7 +13,7 @@ impl Server {
     }
 
     /// Finds out whether the readers in the settings work. Those of a project are looked at
-    /// along with its `PklProject` file.
+    /// along with its `PklProject` file, and one that nobody declared once something needs it.
     pub(super) fn check_readers(&self) {
         for scheme in self.workspace.settings().readers.keys() {
             self.workspace.spec(&Reader {
