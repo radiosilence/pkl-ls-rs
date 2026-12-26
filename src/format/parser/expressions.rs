@@ -256,7 +256,7 @@ impl Parser<'_> {
 
     fn function_literal(&mut self) -> Parsed {
         let start = self.open();
-        self.parameter_list()?;
+        self.parameter_list(true)?;
         self.affixes();
         self.expect(T::Arrow, &["->"])?;
         self.body(NodeKind::FunctionLiteralBody, None)?;
@@ -301,9 +301,14 @@ impl Parser<'_> {
         Ok(())
     }
 
-    pub(super) fn parameter_list(&mut self) -> Parsed {
+    /// `indents_first_comment` is whether a comment before the first parameter goes with it, as it
+    /// does in a function but not in a method.
+    pub(super) fn parameter_list(&mut self, indents_first_comment: bool) -> Parsed {
         let start = self.open();
         self.expect(T::LParen, &["("])?;
+        if !indents_first_comment {
+            self.affixes();
+        }
         let elements = self.open();
         self.affixes();
         if self.peek() == T::RParen {

@@ -7,6 +7,7 @@
 mod base;
 mod constraints;
 mod definitions;
+mod docs;
 mod expected;
 mod exprs;
 mod imports;
@@ -17,6 +18,7 @@ mod reference;
 mod relations;
 mod scope;
 mod types;
+mod version;
 
 use std::{
     cell::{Cell, OnceCell, RefCell},

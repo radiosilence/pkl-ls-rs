@@ -1,6 +1,9 @@
 //! A language server for Pkl.
 
 pub mod analysis;
+pub mod diagnostics;
+pub mod edit;
 pub mod format;
+pub mod render;
 pub mod syntax;
 pub mod workspace;

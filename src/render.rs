@@ -1,0 +1,119 @@
+//! Declarations as text, the way messages and documentation show them.
+//!
+//! The conditions in types are left out, and so are the modules that names are qualified with.
+
+use crate::syntax::{Kind, Node};
+
+/// `name: Type`, or `_`.
+pub fn parameter(parameter: Node<'_>) -> String {
+    match parameter.identifier() {
+        Some(name) => format!("{}: {}", name.text(), ty(parameter.declared_type())),
+        None => "_".into(),
+    }
+}
+
+/// `(a: Int, b: String)`
+pub fn parameters(owner: Node<'_>) -> String {
+    format!("({})", join(owner.parameters().map(parameter)))
+}
+
+/// `<Key, Value>`, or nothing if there are none.
+pub fn type_parameters(owner: Node<'_>) -> String {
+    let names = join(owner.type_parameters().filter_map(Node::name));
+    if names.is_empty() {
+        names
+    } else {
+        format!("<{names}>")
+    }
+}
+
+/// A type as it is written, which is unknown if it is not.
+pub fn ty(written: Option<Node<'_>>) -> String {
+    let Some(written) = written else {
+        return "unknown".into();
+    };
+    let inner = || ty(written.type_child());
+    match written.kind() {
+        Kind::DeclaredType => {
+            let name = written.identifier().map_or("", Node::text);
+            let is_known = |argument: Node<'_>| !argument.is(Kind::UnknownType);
+            if written.type_arguments().any(is_known) {
+                let arguments = written.type_arguments().map(|argument| ty(Some(argument)));
+                format!("{name}<{}>", join(arguments))
+            } else {
+                name.into()
+            }
+        }
+        Kind::NullableType => {
+            let is_compound = written
+                .type_child()
+                .is_some_and(|inner| matches!(inner.kind(), Kind::UnionType | Kind::FunctionType));
+            if is_compound {
+                format!("({})?", inner())
+            } else {
+                format!("{}?", inner())
+            }
+        }
+        Kind::ConstrainedType => inner(),
+        Kind::ParenthesizedType => format!("({})", inner()),
+        Kind::DefaultUnionType => format!("*{}", inner()),
+        Kind::UnionType => written
+            .types()
+            .map(|side| ty(Some(side)))
+            .collect::<Vec<_>>()
+            .join("|"),
+        Kind::FunctionType => {
+            let mut types: Vec<_> = written.types().map(|part| ty(Some(part))).collect();
+            let result = types.pop().unwrap_or_default();
+            format!("({}) -> {result}", types.join(", "))
+        }
+        _ => written.text().into(),
+    }
+}
+
+fn join(parts: impl Iterator<Item = impl AsRef<str>>) -> String {
+    let mut joined = String::new();
+    for part in parts {
+        if !joined.is_empty() {
+            joined.push_str(", ");
+        }
+        joined.push_str(part.as_ref());
+    }
+    joined
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::Tree;
+
+    #[test]
+    fn types_are_shown_without_their_conditions() {
+        let shown = |written: &str| {
+            let tree = Tree::parse(format!("x: {written}"));
+            let property = tree.root().properties().next().unwrap();
+            ty(property.declared_type())
+        };
+        for (written, expected) in [
+            ("foo.Bar", "Bar"),
+            ("Int( isEven )?", "Int?"),
+            ("(Int|String)?", "(Int|String)?"),
+            ("*\"a\" | \"b\"", "*\"a\"|\"b\""),
+            ("Map< String , unknown >", "Map<String, unknown>"),
+            ("Map<unknown,unknown>", "Map"),
+            ("(Int,String)->Boolean", "(Int, String) -> Boolean"),
+            ("() -> module", "() -> module"),
+        ] {
+            assert_eq!(shown(written), expected, "{written}");
+        }
+        assert_eq!(ty(None), "unknown");
+    }
+
+    #[test]
+    fn methods_are_shown_with_what_they_take() {
+        let tree = Tree::parse("function foo<A, B>(a: A, _, `if`) = 1");
+        let method = tree.root().methods().next().unwrap();
+        assert_eq!(type_parameters(method), "<A, B>");
+        assert_eq!(parameters(method), "(a: A, _, `if`: unknown)");
+    }
+}

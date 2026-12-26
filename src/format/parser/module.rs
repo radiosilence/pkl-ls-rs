@@ -342,7 +342,7 @@ impl Parser<'_> {
             self.type_parameter_list(false)?;
             self.affixes();
         }
-        self.parameter_list()?;
+        self.parameter_list(false)?;
         if self.peek_ahead() == T::Colon {
             self.affixes();
             self.type_annotation()?;

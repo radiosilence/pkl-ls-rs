@@ -410,8 +410,7 @@ impl Value {
                     .map(Self::Int),
                 "isBlank" => Some(Self::Bool(value.trim().is_empty())),
                 "isNotBlank" => Some(Self::Bool(!value.trim().is_empty())),
-                // Java knows syntax that this one does not, but hardly the other way around.
-                "isRegex" => Regex::new(value).ok().map(|_| Self::Bool(true)),
+                "isRegex" => is_regex(value).map(Self::Bool),
                 _ => count(value.len()),
             },
             Self::List(elements) => count(elements.len()),
@@ -458,6 +457,19 @@ impl Value {
             _ => return None,
         };
         Some(Self::Bool(result))
+    }
+}
+
+/// Java knows syntax that this crate's expressions do not have, but hardly the other way around,
+/// so what is refused here is only certain to be wrong if it ends in the middle of an escape.
+fn is_regex(pattern: &str) -> Option<bool> {
+    let backslashes = pattern.len() - pattern.trim_end_matches('\\').len();
+    if Regex::new(pattern).is_ok() {
+        Some(true)
+    } else if backslashes % 2 == 1 {
+        Some(false)
+    } else {
+        None
     }
 }
 

@@ -147,7 +147,7 @@ impl<'a> Analysis<'a> {
     }
 
     /// Asks something of what an alias stands for, or gives up with `otherwise`.
-    pub(super) fn through_alias<T>(
+    pub(crate) fn through_alias<T>(
         &self,
         alias: &Type<'a>,
         otherwise: T,
@@ -192,6 +192,18 @@ impl<'a> Analysis<'a> {
             }
             _ => None,
         }
+    }
+
+    /// Whether a type has conditions that not every value of its class meets.
+    pub fn is_constrained(&self, ty: &Type<'a>) -> bool {
+        let is_constrained = |ty: &Type<'a>| self.is_constrained(ty);
+        ty.constraint.is_some()
+            || ty.arguments().iter().any(is_constrained)
+            || match &ty.kind {
+                TypeKind::Alias(..) => self.through_alias(ty, false, is_constrained),
+                TypeKind::Union(sides) => is_constrained(&sides.0) || is_constrained(&sides.1),
+                _ => false,
+            }
     }
 
     // Null.

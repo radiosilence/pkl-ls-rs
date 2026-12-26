@@ -76,7 +76,7 @@ pub enum Step<'s, 'a> {
     NotNull { name: &'s str },
 }
 
-type Visit<'v, 'a> = &'v mut dyn FnMut(Step<'_, 'a>) -> ControlFlow<()>;
+pub(super) type Visit<'v, 'a> = &'v mut dyn FnMut(Step<'_, 'a>) -> ControlFlow<()>;
 
 /// One lookup under way.
 struct Walk<'w, 'a> {
@@ -366,26 +366,25 @@ impl<'a> Analysis<'a> {
     /// An import is itself.
     pub fn access(&self, access: Node<'a>) -> Option<(Element<'a>, Scope)> {
         self.caches.accesses.get_or(access, || {
-            let lookup = Lookup::named(access.name()?, access.is_property_access());
-            let mut found = None;
-            let visit = &mut |step: Step<'_, 'a>| match step {
-                Step::Element { element, scope, .. } => {
-                    found = Some((element, scope));
-                    ControlFlow::Break(())
-                }
-                _ => ControlFlow::Continue(()),
-            };
-            let _ = if access.is(Kind::UnqualifiedAccess) {
-                self.each_in_scope(access, None, &lookup, visit)
-            } else {
-                self.each_member(
-                    &self.receiver_type(access, &Bindings::default()),
-                    &lookup,
-                    visit,
-                )
-            };
-            found
+            self.find_access(access, access.is_property_access())
         })
+    }
+
+    /// What an access would stand for as a property, or as a method.
+    pub fn find_access(&self, access: Node<'a>, is_property: bool) -> Option<(Element<'a>, Scope)> {
+        let lookup = Lookup::named(access.name()?, is_property);
+        if access.is(Kind::UnqualifiedAccess) {
+            first(|visit| self.each_in_scope(access, None, &lookup, visit))
+        } else {
+            let receiver = self.receiver_type(access, &Bindings::default());
+            first(|visit| self.each_member(&receiver, &lookup, visit))
+        }
+    }
+
+    /// The member of a value of some type that has a name.
+    pub fn find_member(&self, ty: &Type<'a>, name: &str, is_property: bool) -> Option<Element<'a>> {
+        let lookup = Lookup::named(name, is_property);
+        first(|visit| self.each_member(ty, &lookup, visit)).map(|(element, _)| element)
     }
 
     /// Like [`Analysis::access`], but an import is followed to its module.
@@ -400,11 +399,26 @@ impl<'a> Analysis<'a> {
     }
 
     /// The type of what is before the dot, which for `super.foo` is `this`.
-    pub(super) fn receiver_type(&self, access: Node<'a>, bindings: &Bindings<'a>) -> Type<'a> {
+    pub fn receiver_type(&self, access: Node<'a>, bindings: &Bindings<'a>) -> Type<'a> {
         if access.is(Kind::QualifiedAccess) {
             self.expr_type_with(access.expr(), bindings)
         } else {
             self.this_type(access, bindings)
         }
     }
+}
+
+/// The first thing that a lookup finds.
+pub(super) fn first<'a>(
+    look_up: impl FnOnce(Visit<'_, 'a>) -> ControlFlow<()>,
+) -> Option<(Element<'a>, Scope)> {
+    let mut found = None;
+    let _ = look_up(&mut |step| match step {
+        Step::Element { element, scope, .. } => {
+            found = Some((element, scope));
+            ControlFlow::Break(())
+        }
+        _ => ControlFlow::Continue(()),
+    });
+    found
 }

@@ -1,4 +1,7 @@
 //! Runs the files in `tests/snippets`: each input has the output that is expected of it.
+//!
+//! Those files are pkl-lsp's own and are never edited. Where this server differs on purpose, the
+//! output it should have is in `tests/deviations`, next to a README that says why.
 
 use std::{
     fs,
@@ -22,7 +25,9 @@ pub fn check(kind: &str, render: impl Fn(&Path, &str) -> String) {
     for input in &inputs {
         let name = input.strip_prefix(directory.join("input")).unwrap();
         let output = directory.join("output").join(name).with_extension("txt");
-        let expected = fs::read_to_string(&output).unwrap();
+        let deviation = deviations(kind).join(name).with_extension("txt");
+        let expected =
+            fs::read_to_string(deviation).unwrap_or_else(|_| fs::read_to_string(&output).unwrap());
         let actual = render(input, &fs::read_to_string(input).unwrap());
         if actual.trim_end() != expected.trim_end() {
             failures.push(format!(
@@ -38,6 +43,12 @@ pub fn check(kind: &str, render: impl Fn(&Path, &str) -> String) {
         "{failed} of {all} differ:\n\n{}",
         failures.join("\n")
     );
+}
+
+fn deviations(kind: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/deviations")
+        .join(kind)
 }
 
 /// Every file below a directory, in order.
@@ -79,6 +90,18 @@ fn difference(expected: &str, actual: &str) -> String {
         side('-', &expected),
         side('+', &actual)
     )
+}
+
+#[test]
+fn every_deviation_differs_from_upstream() {
+    let deviations = deviations("diagnostics");
+    for deviation in files(&deviations) {
+        let name = deviation.strip_prefix(&deviations).unwrap();
+        let output = directory("diagnostics").join("output").join(name);
+        let upstream = fs::read_to_string(&output).unwrap();
+        let own = fs::read_to_string(&deviation).unwrap();
+        assert_ne!(upstream.trim_end(), own.trim_end(), "{}", name.display());
+    }
 }
 
 #[test]

@@ -142,6 +142,31 @@ impl<'a> Analysis<'a> {
         !inherited.is_some_and(|parent| self.members(parent).properties.contains_key(name))
     }
 
+    /// What a class or module inherits that has to be defined but is not, methods first.
+    pub fn unimplemented(&self, definition: Node<'a>) -> Vec<Node<'a>> {
+        let Some(parent) = self.parent(definition) else {
+            return Vec::new();
+        };
+        let inherited = self.members(parent);
+        let methods = inherited.methods.values().filter(|it| it.is_abstract());
+        let properties = inherited.latest_properties.values().filter(|property| {
+            property.is_fixed_or_const()
+                && property.value().is_none()
+                && property.object_body().is_none()
+                && !self.has_default(&self.written_type(property.declared_type()))
+        });
+        let is_defined = |member: &Node<'a>| {
+            definition.members().any(|own| {
+                own.name() == member.name() && own.kind().is_method() == member.kind().is_method()
+            })
+        };
+        methods
+            .chain(properties)
+            .copied()
+            .filter(|member| !is_defined(member))
+            .collect()
+    }
+
     /// Whether the type of a method's body may not be that of an overriding one's.
     pub fn is_overridable(&self, method: Node<'a>) -> bool {
         if method.is_local() || method.is(Kind::ObjectMethod) {

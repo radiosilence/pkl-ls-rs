@@ -25,6 +25,7 @@ lsp-server = "0.10"
 lsp-types = "0.95"
 memchr = "2"
 percent-encoding = "2"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 regex-lite = "0.1"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive", "rc"] }

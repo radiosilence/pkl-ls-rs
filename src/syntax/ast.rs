@@ -45,14 +45,17 @@ impl<'t> Node<'t> {
         identifiers.next().map(|_| first)
     }
 
-    pub fn modifiers(self) -> impl Iterator<Item = Self> {
-        let owner = match self.kind() {
+    /// What a definition's modifiers are written in, which a module may not have.
+    pub fn modified(self) -> Option<Self> {
+        match self.kind() {
             Kind::ClassMethod | Kind::ObjectMethod => self.child_of(Kind::MethodHeader),
             Kind::Module => self.module_clause(),
-            Kind::ModuleHeader => self.child_of(Kind::ModuleClause),
             _ => Some(self),
-        };
-        owner
+        }
+    }
+
+    pub fn modifiers(self) -> impl Iterator<Item = Self> {
+        self.modified()
             .into_iter()
             .flat_map(|owner| owner.children_of(Kind::is_modifier))
     }

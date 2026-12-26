@@ -29,6 +29,14 @@ macro_rules! kinds {
                     },
                 }
             }
+
+            /// A token's text, or what the grammar calls anything else.
+            pub fn text(self) -> &'static str {
+                match self {
+                    $(Self::$node => [$($node_name),+][0],)*
+                    $(Self::$token => [$($token_name),+][0],)*
+                }
+            }
         }
     };
 }

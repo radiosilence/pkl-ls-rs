@@ -207,6 +207,23 @@ fn a_comment_never_swallows_the_code_after_it() {
 }
 
 #[test]
+fn a_comment_before_the_first_parameter_is_where_pkl_puts_it() {
+    let name = "a".repeat(90);
+    for (source, expected) in [
+        (
+            format!("function f(\n// c\n{name}) = 1"),
+            format!("function f(\n// c\n  {name},\n) = 1\n"),
+        ),
+        (
+            format!("x = (\n// c\n{name}) -> 1"),
+            format!("x = (\n  // c\n  {name},\n) -> 1\n"),
+        ),
+    ] {
+        assert_eq!(latest(&source), Ok(expected), "{source}");
+    }
+}
+
+#[test]
 fn members_with_a_comment_between_them_stay_apart() {
     for (source, expected) in [
         (
