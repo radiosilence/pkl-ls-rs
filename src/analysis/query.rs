@@ -1,0 +1,286 @@
+//! The type of what a name stands for, given what is known where it is used.
+
+use std::ops::ControlFlow;
+
+use super::{Analysis, Bindings, Element, Lookup, Step, Substitution, Type, TypeKind};
+use crate::syntax::{Kind, Node};
+
+/// Finds the type of the first thing with some name.
+#[derive(Clone)]
+pub(super) struct Query<'q, 'a> {
+    analysis: &'q Analysis<'a>,
+    name: &'q str,
+    /// The access the name is in, whose arguments tell what a method's result is.
+    access: Option<Node<'a>>,
+    receiver: Type<'a>,
+    pub keeps_variables: bool,
+    is_non_null: bool,
+    excluded: Vec<Type<'a>>,
+    result: Option<Type<'a>>,
+}
+
+impl<'a> Analysis<'a> {
+    pub(super) fn query<'q>(
+        &'q self,
+        name: &'q str,
+        access: Option<Node<'a>>,
+        receiver: Type<'a>,
+    ) -> Query<'q, 'a> {
+        Query {
+            analysis: self,
+            name,
+            access,
+            receiver,
+            keeps_variables: false,
+            is_non_null: false,
+            excluded: Vec::new(),
+            result: None,
+        }
+    }
+
+    /// The type of a member of a value of some type, which is unknown if there is none.
+    pub(super) fn member_type(
+        &self,
+        ty: &Type<'a>,
+        is_property: bool,
+        query: Query<'_, 'a>,
+    ) -> Type<'a> {
+        self.found_member_type(ty, is_property, &query)
+            .unwrap_or(Type::UNKNOWN)
+    }
+
+    fn found_member_type(
+        &self,
+        ty: &Type<'a>,
+        is_property: bool,
+        query: &Query<'_, 'a>,
+    ) -> Option<Type<'a>> {
+        let ty = self.unaliased(ty);
+        // Each alternative can have its own member of the name.
+        if let TypeKind::Union(sides) = &ty.kind
+            && !ty.is_literals()
+        {
+            let left = self.found_member_type(&sides.0, is_property, query);
+            let right = self.found_member_type(&sides.1, is_property, query);
+            return match (left, right) {
+                (Some(left), Some(right)) if left.is_unknown() || right.is_unknown() => {
+                    Some(Type::UNKNOWN)
+                }
+                (Some(left), Some(right)) => Some(self.union(left, right)),
+                (left, right) => left.or(right),
+            };
+        }
+        let mut query = query.clone();
+        let lookup = Lookup::named(query.name, is_property);
+        let _ = self.each_member(&ty, &lookup, &mut |step| query.step(step));
+        query.found()
+    }
+}
+
+impl<'a> Query<'_, 'a> {
+    pub fn found(self) -> Option<Type<'a>> {
+        self.result
+    }
+
+    /// Takes in one thing found on the way out from where the name is.
+    pub fn step(&mut self, step: Step<'_, 'a>) -> ControlFlow<()> {
+        let ty = match step {
+            Step::NotNull { name } if name == self.name => {
+                self.is_non_null = true;
+                return ControlFlow::Continue(());
+            }
+            Step::TypeTest {
+                name,
+                ty,
+                bindings,
+                holds,
+            } if name == self.name => {
+                let ty = self
+                    .analysis
+                    .type_of(Some(ty), &self.substitution(bindings));
+                if !holds {
+                    self.excluded.push(ty);
+                    return ControlFlow::Continue(());
+                }
+                ty
+            }
+            Step::Element {
+                name,
+                element,
+                bindings,
+                ..
+            } if name == self.name => self.type_of_element(&element, bindings),
+            _ => return ControlFlow::Continue(()),
+        };
+        self.result = Some(self.narrowed(ty));
+        ControlFlow::Break(())
+    }
+
+    fn substitution(&self, bindings: &Bindings<'a>) -> Substitution<'a> {
+        Substitution {
+            bindings: bindings.clone(),
+            keeps_variables: self.keeps_variables,
+            this: Some(self.receiver.clone()),
+        }
+    }
+
+    /// The type with what is known about it here.
+    fn narrowed(&self, ty: Type<'a>) -> Type<'a> {
+        let ty = self.without_excluded(&ty);
+        if self.access.is_some_and(Node::is_null_safe) {
+            self.analysis.nullable(ty)
+        } else if self.is_non_null {
+            self.analysis.non_null(&ty)
+        } else {
+            ty
+        }
+    }
+
+    fn without_excluded(&self, ty: &Type<'a>) -> Type<'a> {
+        let TypeKind::Union(sides) = &ty.kind else {
+            return ty.clone();
+        };
+        if self.excluded.is_empty() {
+            return ty.clone();
+        }
+        let is_excluded = |side: &Type<'a>| {
+            self.excluded
+                .iter()
+                .any(|it| self.analysis.is_subtype(side, it))
+        };
+        match (is_excluded(&sides.0), is_excluded(&sides.1)) {
+            (true, true) => Type::NOTHING,
+            (true, false) => self.without_excluded(&sides.1),
+            (false, true) => self.without_excluded(&sides.0),
+            (false, false) => self.analysis.union(
+                self.without_excluded(&sides.0),
+                self.without_excluded(&sides.1),
+            ),
+        }
+    }
+
+    fn type_of_element(&self, element: &Element<'a>, bindings: &Bindings<'a>) -> Type<'a> {
+        let node = match element {
+            Element::Node(node) => *node,
+            Element::Referenced(referenced) => return referenced.ty.clone(),
+        };
+        let base = &self.analysis.base;
+        match node.kind() {
+            Kind::Import => self
+                .analysis
+                .import_type(node, &self.substitution(bindings)),
+            Kind::Class => Type::generic(base.class, vec![Type::class(node)]),
+            Kind::TypeAlias => {
+                let alias = self
+                    .analysis
+                    .definition_type(node, &Substitution::default());
+                Type::generic(base.type_alias, vec![alias])
+            }
+            kind if kind.is_method() => self.result_type(node, bindings),
+            _ => self
+                .analysis
+                .definition_type(node, &self.substitution(bindings)),
+        }
+    }
+
+    /// The type of what a method returns when it is called as in the access.
+    fn result_type(&self, method: Node<'a>, bindings: &Bindings<'a>) -> Type<'a> {
+        let base = &self.analysis.base;
+        let arguments = || self.access.into_iter().flat_map(Node::arguments);
+        let type_of = |expr| self.analysis.expr_type_with(Some(expr), bindings);
+        // What these two return depends on more than their signatures say.
+        if method == base.map_constructor {
+            if arguments().count() < 2 {
+                return Type::class(base.map);
+            }
+            let every_second = |first| {
+                self.analysis
+                    .union_of(arguments().skip(first).step_by(2).map(type_of))
+            };
+            return Type::generic(base.map, vec![every_second(0), every_second(1)]);
+        }
+        if method == base.get_class {
+            let class = self.analysis.to_class(&self.receiver);
+            return Type::generic(
+                base.class,
+                vec![class.unwrap_or_else(|| self.receiver.clone())],
+            );
+        }
+        let bindings = if method.type_parameters().next().is_none() {
+            bindings.clone()
+        } else if self
+            .access
+            .is_some_and(|access| access.type_argument_list().is_some())
+        {
+            self.analysis
+                .with_type_arguments(bindings, self.access, method)
+        } else {
+            let substitution = Substitution {
+                keeps_variables: true,
+                ..self.substitution(bindings)
+            };
+            let arguments: Vec<_> = arguments().map(type_of).collect();
+            let mut inferred = Vec::new();
+            for (index, parameter) in method.parameters().enumerate().take(arguments.len()) {
+                let declared = self
+                    .analysis
+                    .type_of(parameter.declared_type(), &substitution);
+                self.infer(&declared, &arguments[index..], &mut inferred);
+            }
+            bindings.with(inferred)
+        };
+        self.analysis
+            .definition_type(method, &self.substitution(&bindings))
+    }
+
+    /// Works out type parameters from what is passed for a parameter, which is
+    /// the first of `given` or, if it takes any number, all of them.
+    fn infer(
+        &self,
+        declared: &Type<'a>,
+        given: &[Type<'a>],
+        inferred: &mut Vec<(Node<'a>, Type<'a>)>,
+    ) {
+        let Some(first) = given.first() else { return };
+        match &declared.kind {
+            TypeKind::Variable(parameter) => inferred.push((*parameter, first.clone())),
+            TypeKind::Class(class, _) if *class == self.analysis.base.var_args => {
+                let all = self.analysis.union_of(given.iter().cloned());
+                self.infer(&declared.argument(0), &[all], inferred);
+            }
+            TypeKind::Class(..) => {
+                let Some(first) = self.analysis.to_class(first) else {
+                    return;
+                };
+                for (declared, given) in declared.arguments().iter().zip(first.arguments()) {
+                    self.infer(declared, std::slice::from_ref(given), inferred);
+                }
+            }
+            TypeKind::Alias(..) => self.analysis.through_alias(declared, (), |declared| {
+                self.infer(declared, given, inferred)
+            }),
+            _ => {}
+        }
+    }
+}
+
+impl<'a> Analysis<'a> {
+    /// Adds the type arguments that an access gives a method, as in `foo<Bar>()`.
+    pub(super) fn with_type_arguments(
+        &self,
+        bindings: &Bindings<'a>,
+        access: Option<Node<'a>>,
+        method: Node<'a>,
+    ) -> Bindings<'a> {
+        let substitution = Substitution {
+            bindings: bindings.clone(),
+            keeps_variables: true,
+            this: None,
+        };
+        let given = access
+            .into_iter()
+            .flat_map(Node::type_arguments)
+            .map(|argument| self.type_of(Some(argument), &substitution));
+        bindings.with(method.type_parameters().zip(given))
+    }
+}

@@ -10,4 +10,4 @@ mod tree;
 pub use kind::Kind;
 pub use lines::{Encoding, LineIndex};
 pub use strings::unescape_identifier;
-pub use tree::{Children, Node, NodeId, Tree};
+pub use tree::{Children, FileId, Node, NodeId, Tree};

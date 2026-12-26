@@ -33,8 +33,13 @@ struct NodeData {
     end: u32,
 }
 
+/// Which of a workspace's files a tree is of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FileId(pub u32);
+
 /// A module's text and the nodes in it.
 pub struct Tree {
+    file: FileId,
     text: Box<str>,
     nodes: Vec<NodeData>,
 }
@@ -75,7 +80,20 @@ impl Tree {
         lowering.close(NodeId::ROOT);
         let mut nodes = lowering.nodes;
         nodes.shrink_to_fit();
-        Self { text, nodes }
+        Self {
+            file: FileId::default(),
+            text,
+            nodes,
+        }
+    }
+
+    /// Makes this a tree of `file`.
+    pub fn of(self, file: FileId) -> Self {
+        Self { file, ..self }
+    }
+
+    pub fn file(&self) -> FileId {
+        self.file
     }
 
     pub fn text(&self) -> &str {
@@ -271,6 +289,11 @@ impl<'t> Node<'t> {
         std::iter::successors(self.parent(), |node| node.parent())
     }
 
+    /// This node, its parent, and so on up to the module.
+    pub fn upward(self) -> impl Iterator<Item = Self> + use<'t> {
+        std::iter::successors(Some(self), |node| node.parent())
+    }
+
     /// The nearest node around this one, itself left out, that is of a kind.
     pub fn enclosing(self, is: impl Fn(Kind) -> bool) -> Option<Self> {
         self.ancestors().find(|node| is(node.kind()))
@@ -292,6 +315,21 @@ impl<'t> Node<'t> {
     pub fn subtree(self) -> impl Iterator<Item = Self> + use<'t> {
         let tree = self.tree;
         (self.id.0..self.data().next.0).map(move |id| tree.node(NodeId(id)))
+    }
+
+    /// Goes through this node and what is in it, leaving out the insides of a
+    /// node for which `enter` gives `false`.
+    pub fn walk(self, mut enter: impl FnMut(Self) -> bool) {
+        let end = self.data().next;
+        let mut next = self.id;
+        while next < end {
+            let node = self.tree.node(next);
+            next = if enter(node) {
+                NodeId(next.0 + 1)
+            } else {
+                node.data().next
+            };
+        }
     }
 
     /// The first child of a kind.

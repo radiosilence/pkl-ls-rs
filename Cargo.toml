@@ -19,6 +19,7 @@ clap = { version = "4", features = ["derive"] }
 crossbeam-channel = "0.5"
 # Append-only maps, so a module read while answering a request can be borrowed for the rest of it.
 elsa = "1"
+indexmap = { version = "2", features = ["serde"] }
 lsp-server = "0.10"
 # The last version whose URIs are `url::Url`, which converts to and from file paths.
 lsp-types = "0.95"
@@ -33,6 +34,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 tree-sitter = "0.27"
 tree-sitter-language = "0.1"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [build-dependencies]
 cc = "1"
