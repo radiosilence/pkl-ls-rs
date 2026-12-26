@@ -544,6 +544,7 @@ dependencies = [
  "tracing-subscriber",
  "tree-sitter",
  "tree-sitter-language",
+ "unicode-ident",
  "zip",
 ]
 

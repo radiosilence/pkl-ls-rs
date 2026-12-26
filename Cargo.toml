@@ -37,7 +37,6 @@ tree-sitter-language = "0.1"
 # What an unquoted identifier may contain, which the standard library cannot say.
 unicode-ident = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-||||||| aad2861
 
 [build-dependencies]
 cc = "1"
