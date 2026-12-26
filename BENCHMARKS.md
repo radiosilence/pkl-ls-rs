@@ -1,20 +1,20 @@
 # Benchmarks
 
-Run 2026-12-26 (ba5db66) on an Apple M1 Pro with 8 cores and macOS 27.0.1, at a load average of 5 to 6. pkl-lsp is 0.10.0 as Homebrew installs it, on OpenJDK 27.0.1.1. pkl-ls-rs is the release build. Both work on [pkl-pantry](https://github.com/apple/pkl-pantry) at `04f639691ed2`, which has 369 modules and 50,000 lines, with its projects synced beforehand.
+Run 2026-12-26 (2bdd16e) on an Apple M1 Pro with 8 cores and macOS 27.0.1, at a load average of 4 to 5. pkl-lsp is 0.10.0 as Homebrew installs it, on OpenJDK 27.0.1.1. pkl-ls-rs is the release build. Both work on [pkl-pantry](https://github.com/apple/pkl-pantry) at `04f639691ed2`, which has 369 modules and 50,000 lines, with its projects synced beforehand.
 
 | | pkl-lsp | pkl-ls-rs |
 | --- | ---: | ---: |
-| Starting, ms | 248 (239.4–258.6) | 5.8 (5.5–17.6) |
-| Starting and checking a module, ms | 977 (955.4–991.4) | 18.3 (17.8–42.4) |
-| Memory with that module open, MB | 246 | 13.2 |
-| Checking it after the first edit, ms | 106 | 3.1 |
-| Checking it after an edit, ms | 44.3 (39.8–54.5) | 2.6 (2.6–2.8) |
+| Starting, ms | 245 (243.6–247.9) | 5.8 (5.4–18.9) |
+| Starting and checking a module, ms | 978 (962.6–1005.4) | 18.3 (18.1–44.3) |
+| Memory with that module open, MB | 262 | 13.1 |
+| Checking it after the first edit, ms | 99.1 | 3.0 |
+| Checking it after an edit, ms | 41.9 (40.3–53.4) | 2.6 (2.6–3.0) |
 | Hover, ms | 0.1 (0.1–0.3) | 0.1 (0.1–0.1) |
 | Definition, ms | 0.1 (0.1–0.1) | 0.1 (0.1–0.1) |
-| Completion, ms | 2.6 (2.3–3.1) | 1.7 (1.6–1.7) |
+| Completion, ms | 2.6 (2.3–3.2) | 1.7 (1.6–1.8) |
 | Formatting, ms | 1.5 (1.3–1.8) | 0.8 (0.8–0.8) |
-| Memory with 200 modules open, MB | 2866 | 25.3 |
-| Processor time for all of the above, s | 58.6 | 2.8 |
+| Memory with 200 modules open, MB | 3290 | 24.9 |
+| Processor time for all of the above, s | 57.5 | 2.8 |
 
 Each is a median, with the 5th to the 95th percentile in brackets where there is more than one measurement.
 
@@ -37,7 +37,7 @@ python3 tests/bench.py pkl-pantry
 
 ## Problems found in working code
 
-Run 2026-12-26 (ba5db66) on the same clone, with `python3 tests/pantry.py pkl-pantry`. Pantry's code is tested and released, so an error in it is a mistake of the server's, and a warning may be one.
+Run 2026-12-26 (2bdd16e) on the same clone, with `python3 tests/pantry.py pkl-pantry`. Pantry's code is tested and released, so an error in it is a mistake of the server's, and a warning may be one.
 
 | | pkl-lsp | pkl-ls-rs |
 | --- | ---: | ---: |

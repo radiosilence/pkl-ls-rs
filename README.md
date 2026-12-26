@@ -6,8 +6,8 @@ A language server for [Pkl](https://pkl-lang.org): diagnostics, completion, navi
 
 - **You can change a module without breaking it.** Rename a property, class or import wherever it is used, or move a file and have the imports that lead to it follow. A name that would clash is refused.
 - **It answers questions pkl-lsp does not.** Where something is used, what a class is extended by, what a method takes while you type the call, and what a property is when the type is not written down.
-- **It keeps up with you.** On a module of 1,100 lines, problems are known 3 ms after an edit, against 44 ms.
-- **It is one small binary.** pkl-lsp needs Java. This starts in 6 ms rather than 248, and has 25 MB in use with 200 modules open rather than 2.9 GB.
+- **It keeps up with you.** On a module of 1,100 lines, problems are known 3 ms after an edit, against 42 ms.
+- **It is one small binary.** pkl-lsp needs Java. This starts in 6 ms rather than 245, and has 25 MB in use with 200 modules open rather than 3.3 GB.
 
 [Speed](#speed) and [Capabilities](#capabilities) compare the two in full, and [Differences](#differences) lists where they do not give the same answer.
 
@@ -66,14 +66,14 @@ Medians on an M1 Pro against pkl-lsp 0.10.0, on Apple's [pkl-pantry](https://git
 
 | | pkl-lsp | pkl-ls-rs |
 | --- | ---: | ---: |
-| Start | 248 ms | 5.8 ms |
-| Start, open a module and know its problems | 977 ms | 18 ms |
-| From an edit to the problems | 44 ms | 2.6 ms |
+| Start | 245 ms | 5.8 ms |
+| Start, open a module and know its problems | 978 ms | 18 ms |
+| From an edit to the problems | 42 ms | 2.6 ms |
 | Formatting | 1.5 ms | 0.8 ms |
 | Completion | 2.6 ms | 1.7 ms |
 | Hover, definition | 0.1 ms | 0.1 ms |
-| Memory, one module open | 246 MB | 13 MB |
-| Memory, 200 modules open | 2,866 MB | 25 MB |
+| Memory, one module open | 262 MB | 13 MB |
+| Memory, 200 modules open | 3,290 MB | 25 MB |
 
 [BENCHMARKS.md](BENCHMARKS.md) has the ranges and how they were measured.
 
