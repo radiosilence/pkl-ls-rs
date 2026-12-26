@@ -24,6 +24,20 @@ impl<'s> Builder<'s, '_> {
         separator: impl Fn(&Node, &Node) -> Break,
         item: impl Fn(&Node, Option<&Node>) -> Doc<'s>,
     ) -> Vec<Doc<'s>> {
+        self.join_exactly(
+            nodes,
+            |previous, next| self.separator(previous, next, separator(previous, next)),
+            item,
+        )
+    }
+
+    /// [`Self::join_with`], where `separator` has the last word.
+    pub(super) fn join_exactly(
+        &self,
+        nodes: &[Node],
+        separator: impl Fn(&Node, &Node) -> Break,
+        item: impl Fn(&Node, Option<&Node>) -> Doc<'s>,
+    ) -> Vec<Doc<'s>> {
         let mut nodes = nodes.iter().filter(|node| !node.is(T::Semicolon));
         let Some(mut node) = nodes.next() else {
             return Vec::new();
@@ -35,10 +49,7 @@ impl<'s> Builder<'s, '_> {
         let mut docs = Vec::with_capacity(2 * nodes.size_hint().0 + 3);
         while let Some(following) = next {
             docs.push(item(node, next));
-            push_break(
-                &mut docs,
-                self.separator(node, following, separator(node, following)),
-            );
+            push_break(&mut docs, separator(node, following));
             node = following;
             next = nodes.next();
         }

@@ -25,9 +25,9 @@ type Parsed<T = ()> = Result<T, SyntaxError>;
 ///
 /// Formatting recurses too, and an unoptimised build has to fit in the 2 MiB stack that a thread
 /// gets by default.
-const MAX_NESTING: usize = 150;
+const MAX_NESTING: usize = 200;
 /// How many levels the tree may have. One level of nesting in source is up to six here.
-const MAX_DEPTH: usize = 1_000;
+const MAX_DEPTH: usize = 600;
 
 pub const TOO_DEEP: &str = "Code is nested too deeply, or contains too many chained operations.";
 

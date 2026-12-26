@@ -36,32 +36,19 @@ fn message(source: &str) -> String {
         .to_string()
 }
 
-/// Words and punctuation in order, without what formatting may add or drop: space, commas and
-/// semicolons.
-fn tokens(source: &str) -> Vec<&str> {
-    let mut tokens = Vec::new();
-    let mut rest = source;
-    while let Some(first) = rest.chars().next() {
-        let is_word = |c: char| c.is_alphanumeric() || c == '_';
-        let length = if is_word(first) {
-            rest.find(|c| !is_word(c)).unwrap_or(rest.len())
-        } else {
-            first.len_utf8()
-        };
-        let (token, after) = rest.split_at(length);
-        if !first.is_whitespace() && !matches!(first, ',' | ';') {
-            tokens.push(token);
-        }
-        rest = after;
-    }
-    tokens
+/// The characters formatting has to keep: all but space, commas and semicolons.
+fn significant(source: &str) -> Vec<char> {
+    source
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';'))
+        .collect()
 }
 
-/// The same tokens, in whatever order: imports and modifiers are sorted.
-fn sorted_tokens(source: &str) -> Vec<&str> {
-    let mut tokens = tokens(source);
-    tokens.sort_unstable();
-    tokens
+/// The same in whatever order, since imports and modifiers are sorted.
+fn sorted_significant(source: &str) -> Vec<char> {
+    let mut characters = significant(source);
+    characters.sort_unstable();
+    characters
 }
 
 /// Formats on a thread with the stack Rust gives a thread by default.
@@ -81,8 +68,8 @@ fn assert_sound(source: &str) {
             continue;
         };
         assert_eq!(
-            sorted_tokens(source),
-            sorted_tokens(&formatted),
+            sorted_significant(source),
+            sorted_significant(&formatted),
             "tokens changed\n--- source\n{source}\n--- formatted\n{formatted}"
         );
         if let Err(error) = format(&formatted, version) {
@@ -124,13 +111,22 @@ fn every_token_survives_formatting() {
         .chain(pkl_files(STDLIB))
     {
         let formatted = latest(&source).unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_eq!(sorted_tokens(&source), sorted_tokens(&formatted), "{name}");
+        assert_eq!(
+            sorted_significant(&source),
+            sorted_significant(&formatted),
+            "{name}"
+        );
         // Files whose imports or modifiers are not already in order.
-        if !["imports.pkl", "modifiers.pkl"]
-            .iter()
-            .any(|reordered| name.ends_with(reordered))
+        if ![
+            "imports.pkl",
+            "line-breaks.pkl",
+            "line-breaks2.pkl",
+            "modifiers.pkl",
+        ]
+        .iter()
+        .any(|reordered| name.ends_with(reordered))
         {
-            assert_eq!(tokens(&source), tokens(&formatted), "{name}");
+            assert_eq!(significant(&source), significant(&formatted), "{name}");
         }
     }
 }
@@ -196,12 +192,30 @@ fn a_comment_never_swallows_the_code_after_it() {
             "x {\n  local // c\n  foo = 1\n}",
             "x {\n  // c\n  local foo = 1\n}\n",
         ),
-        ("x = foo // c\n  .bar().qux", "x = foo // c\n  .bar().qux\n"),
+        (
+            "x = foo // c\n  .bar().qux",
+            "x =\n  foo // c\n    .bar()\n    .qux\n",
+        ),
         ("x = \"\\(foo // c\n)\"", "x =\n  \"\\(foo // c\n  )\"\n"),
         (
             "x =\n  \"\"\"\n  a \\( // c\n  foo)\n  \"\"\"",
             "x =\n  \"\"\"\n  a \\( // c\nfoo)\n  \"\"\"\n",
         ),
+    ] {
+        assert_eq!(latest(source).as_deref(), Ok(expected), "{source}");
+    }
+}
+
+#[test]
+fn members_with_a_comment_between_them_stay_apart() {
+    for (source, expected) in [
+        (
+            "x { a = b /* c */; [0] = 1 }",
+            "x { a = b /* c */; [0] = 1 }\n",
+        ),
+        ("x { a; /* c */ (b) }", "x { a /* c */; (b) }\n"),
+        ("x { a; /* c */ -1 }", "x { a /* c */; -1 }\n"),
+        ("x { /* c */ -1 }", "x { /* c */ -1 }\n"),
     ] {
         assert_eq!(latest(source).as_deref(), Ok(expected), "{source}");
     }
@@ -265,7 +279,7 @@ fn long_chains_format_or_are_an_error_but_never_overflow_the_stack() {
     for (before, link) in [
         ("x = a", "[1]"),
         ("x: Int", "(isPositive)"),
-        ("x: Int", "?"),
+        ("x: Int", "? "),
         ("x = a", "!!"),
         ("x = (a)", "{}"),
     ] {

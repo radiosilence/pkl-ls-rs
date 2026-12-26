@@ -98,25 +98,14 @@ impl<'s> Builder<'s, '_> {
     }
 
     pub(super) fn modifier_list(&self, children: &[Node]) -> Doc<'s> {
-        // A comment among modifiers goes before them, as sorting them leaves it no other place.
-        let (affixes, mut modifiers): (Vec<Node>, Vec<Node>) =
-            children.iter().partition(|child| child.kind.is_affix());
+        let mut modifiers = children.to_vec();
         modifiers.sort_by_key(|modifier| match self.text(modifier) {
             "abstract" | "open" => 0,
             "external" => 1,
             "local" | "hidden" => 2,
             _ => 3,
         });
-        let mut docs = self.join(&affixes, self.space_or_line());
-        if let Some(last) = affixes.iter().rfind(|affix| !affix.is(T::Semicolon)) {
-            docs.push(Doc::Break(if last.is(T::LineComment) {
-                Break::ForcedLine
-            } else {
-                Break::Space
-            }));
-        }
-        docs.extend(self.join(&modifiers, Break::Space));
-        Doc::Concat(docs)
+        Doc::Concat(self.join(&modifiers, Break::Space))
     }
 
     pub(super) fn type_alias(&self, children: &[Node]) -> Doc<'s> {

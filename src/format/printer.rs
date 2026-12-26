@@ -10,6 +10,7 @@ pub fn print(doc: &Doc, capacity: usize) -> String {
         indent: 0,
         column: 0,
         is_line_start: false,
+        is_after_line_comment: false,
     };
     printer.doc(doc, false);
     printer.output.push('\n');
@@ -23,6 +24,8 @@ struct Printer {
     column: usize,
     /// Whether the line still needs its indentation, which an empty line never gets.
     is_line_start: bool,
+    /// Whether the line ends in a comment, which must not swallow what is printed next.
+    is_after_line_comment: bool,
 }
 
 impl Printer {
@@ -30,6 +33,10 @@ impl Printer {
     fn doc(&mut self, doc: &Doc, wrapped: bool) {
         match doc {
             Doc::Text(text) => self.text(text),
+            Doc::LineComment(text) => {
+                self.text(text);
+                self.is_after_line_comment = true;
+            }
             Doc::Break(kind) => self.line_break(*kind, wrapped),
             Doc::Concat(docs) => self.docs(docs, wrapped),
             Doc::Group { docs, width } => self.docs(docs, self.column + width > LINE_WIDTH),
@@ -89,6 +96,9 @@ impl Printer {
     }
 
     fn text(&mut self, text: &str) {
+        if self.is_after_line_comment {
+            self.new_line();
+        }
         if self.is_line_start {
             for _ in 0..self.indent {
                 self.output.push_str(INDENT);
@@ -103,5 +113,6 @@ impl Printer {
         self.output.push('\n');
         self.column = self.indent * INDENT.len();
         self.is_line_start = true;
+        self.is_after_line_comment = false;
     }
 }

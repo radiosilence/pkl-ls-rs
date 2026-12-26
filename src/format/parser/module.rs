@@ -139,7 +139,14 @@ impl Parser<'_> {
             self.annotation()?;
             self.affixes();
         }
-        // Comments among the modifiers go before them all, which leaves the modifiers together.
+        self.modifiers();
+        Ok(())
+    }
+
+    /// Modifiers, if there are any, as one node.
+    ///
+    /// Sorting them leaves comments among them no place but before them all.
+    pub(super) fn modifiers(&mut self) {
         let mut modifiers = Vec::new();
         while self.peek().is_modifier() {
             self.leaf(NodeKind::Modifier);
@@ -151,11 +158,10 @@ impl Parser<'_> {
             self.finished.extend(modifiers);
             self.close(list, NodeKind::ModifierList);
         }
-        Ok(())
     }
 
     /// Where the header of a declaration from `start` begins: at its modifiers if it has them.
-    fn header_start(&self, start: usize) -> usize {
+    pub(super) fn header_start(&self, start: usize) -> usize {
         let has_modifiers = self.finished[start..]
             .last()
             .is_some_and(|node| node.kind == NodeKind::ModifierList);

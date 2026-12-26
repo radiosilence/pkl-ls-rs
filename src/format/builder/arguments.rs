@@ -96,7 +96,10 @@ impl<'s> Builder<'s, '_> {
         else {
             return false;
         };
-        let has_line_comment = elements.last().is_some_and(|node| node.is(T::LineComment))
+        let has_line_comment = elements
+            .iter()
+            .rfind(|node| !node.is(T::Semicolon))
+            .is_some_and(|node| node.is(T::LineComment))
             || last > 0 && elements[last - 1].is(T::LineComment);
         elements[last].kind.hugs_previous()
             && !has_line_comment

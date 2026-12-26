@@ -27,14 +27,36 @@ impl<'s> Builder<'s, '_> {
     }
 
     pub(super) fn object_members(&self, children: &[Node]) -> Doc<'s> {
-        Doc::Indent(self.join_by(
-            children,
-            |previous, next| match previous.span.lines_to(next.span) {
-                0 => self.soft(Break::SemicolonOrLine),
+        let separator = |previous: &Node, next: &Node| {
+            let beside = self.soft(Break::SemicolonOrLine);
+            if self.would_continue_member(children, previous, next) {
+                return beside;
+            }
+            let otherwise = match previous.span.lines_to(next.span) {
+                0 => beside,
                 1 => Break::ForcedLine,
                 _ => Break::BlankLine,
-            },
-        ))
+            };
+            self.separator(previous, next, otherwise)
+        };
+        Doc::Indent(self.join_exactly(children, separator, |node, _| self.format(node)))
+    }
+
+    /// Whether `next` would be read as more of the member before the `comment`, if only a space
+    /// were between them: a call, a subscript or a subtraction.
+    fn would_continue_member(&self, members: &[Node], comment: &Node, next: &Node) -> bool {
+        if !comment.is(T::BlockComment) {
+            return false;
+        }
+        let opens_operand = self
+            .tree
+            .leading(next)
+            .any(|node| node.is(T::LParen) || node.is(T::LBracket) || node.is(T::Minus));
+        let before = members.partition_point(|member| member.span.start < comment.span.start);
+        opens_operand
+            && members[..before]
+                .iter()
+                .any(|member| !member.kind.is_affix())
     }
 
     pub(super) fn member_predicate(&self, children: &[Node]) -> Doc<'s> {

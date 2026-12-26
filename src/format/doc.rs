@@ -42,6 +42,8 @@ impl Break {
 #[derive(Debug)]
 pub enum Doc<'s> {
     Text(&'s str),
+    /// A comment that lasts until the end of the line, so that nothing may follow it there.
+    LineComment(&'s str),
     Break(Break),
     Concat(Vec<Self>),
     /// Indented one level more, if the group around it does not fit on a line.
@@ -69,7 +71,7 @@ impl<'s> Doc<'s> {
     /// walk the whole document each time.
     fn width(&self) -> usize {
         match self {
-            Self::Text(text) | Self::StringLine(text) => text_width(text),
+            Self::Text(text) | Self::LineComment(text) | Self::StringLine(text) => text_width(text),
             Self::Break(kind) => kind.width(),
             Self::Concat(docs) | Self::Indent(docs) => docs.iter().map(Self::width).sum(),
             Self::Group { width, .. } => *width,

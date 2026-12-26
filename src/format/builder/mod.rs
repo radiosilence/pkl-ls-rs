@@ -53,6 +53,7 @@ impl<'s, 't> Builder<'s, 't> {
 
         let children = self.children(node);
         match node.kind {
+            K::Token(T::LineComment) => Doc::LineComment(self.text(node)),
             K::Token(_)
             | K::Modifier
             | K::Identifier

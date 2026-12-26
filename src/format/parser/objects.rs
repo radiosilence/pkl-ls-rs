@@ -88,11 +88,7 @@ impl Parser<'_> {
             T::For => self.for_generator(start),
             T::TypeAlias | T::Class => Err(self.missing_brace()),
             kind if kind.is_modifier() => {
-                while self.peek().is_modifier() {
-                    self.leaf(NodeKind::Modifier);
-                    self.affixes();
-                }
-                self.close(start, NodeKind::ModifierList);
+                self.modifiers();
                 if self.peek() == T::Function {
                     self.object_method(start)
                 } else {
@@ -110,7 +106,7 @@ impl Parser<'_> {
     }
 
     fn object_property(&mut self, start: usize) -> Parsed {
-        self.property_header(start)?;
+        self.property_header(self.header_start(start))?;
         self.affixes();
         let is_typed = self.peek() == T::Colon;
         if is_typed {
