@@ -10,6 +10,15 @@ use super::PROJECT_FILE;
 /// The directories that no one writes modules in, whether or not something says to ignore them.
 const LEFT_OUT: [&str; 6] = [".git", ".hg", ".jj", ".svn", ".pkl-lsp", "node_modules"];
 
+/// What a repository has at its root.
+const REPOSITORY: [&str; 4] = [".git", ".hg", ".jj", ".svn"];
+
+/// The root of the repository that a path is in.
+pub fn repository_of(path: &Path) -> Option<&Path> {
+    let is_root = |folder: &&Path| REPOSITORY.iter().any(|name| folder.join(name).exists());
+    path.ancestors().find(is_root)
+}
+
 /// What there is to find in the folders of a workspace.
 #[derive(Debug, Default, PartialEq)]
 pub struct Found {

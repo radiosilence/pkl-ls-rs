@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use crate::{
     sync::on_path,
-    workspace::{Element, ReaderCommand, ReaderKind, Spec},
+    workspace::{Element, ReaderCommand, ReaderKind, Spec, repository_of},
 };
 use message::{Answer, Question};
 use process::Process;
@@ -45,10 +45,16 @@ pub enum ReaderError {
 }
 
 /// The readers of modules that are part of installed programs with a scheme of their own, unless
-/// the program is in one of some folders: a repository must not be able to bring it.
+/// the program is in one of some folders or the repository around it, which must not be able to
+/// bring it.
 pub fn installed(folders: &[PathBuf]) -> IndexMap<String, ReaderCommand> {
+    let folders = folders.iter().map(|folder| {
+        let folder = folder.as_path();
+        repository_of(folder).unwrap_or(folder).to_owned()
+    });
+    let folders: Vec<_> = folders.collect();
     // hk, which runs git hooks, passes this to Pkl itself when it evaluates its configuration.
-    let hk = on_path("hk", folders).map(|path| ReaderCommand {
+    let hk = on_path("hk", &folders).map(|path| ReaderCommand {
         executable: path.to_string_lossy().into_owned(),
         arguments: Some(vec!["read".into()]),
         working_dir: None,

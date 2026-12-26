@@ -36,7 +36,7 @@ use archive::Archive;
 
 use crate::syntax::{FileId, Tree};
 
-pub use discover::{Found, discover};
+pub use discover::{Found, discover, repository_of};
 pub use file::File;
 pub use glob::{MAX_MATCHES, Matches};
 pub use package::{PackageMetadata, PackageUri, cache_directory};
