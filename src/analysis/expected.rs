@@ -129,6 +129,43 @@ impl<'a> Analysis<'a> {
         keeps_variables: bool,
     ) -> Option<Vec<Type<'a>>> {
         let receiver = self.called_type(access, bindings)?;
+        let receiver = self.this_in_call(Some(access), &receiver);
+        self.parameter_types_of(access, &receiver, bindings, keeps_variables)
+    }
+
+    /// What `this` is in the signature of a method that is called on a value of some type.
+    pub(super) fn this_in_call(&self, access: Option<Node<'a>>, receiver: &Type<'a>) -> Type<'a> {
+        // A call with `?.` is not made on null, nor is the function that `ifNonNull()` takes.
+        let is_never_null = |it: Node<'a>| it.is_null_safe() || it.name() == Some("ifNonNull");
+        if access.is_some_and(is_never_null) {
+            self.non_null(receiver)
+        } else {
+            receiver.clone()
+        }
+    }
+
+    fn parameter_types_of(
+        &self,
+        access: Node<'a>,
+        receiver: &Type<'a>,
+        bindings: &Bindings<'a>,
+        keeps_variables: bool,
+    ) -> Option<Vec<Type<'a>>> {
+        let unaliased = self.unaliased(receiver);
+        // Each alternative can have its own method of the name.
+        if let TypeKind::Union(sides) = &unaliased.kind
+            && access.is(Kind::QualifiedAccess)
+            && !unaliased.is_literals()
+        {
+            let of = |side| self.parameter_types_of(access, side, bindings, keeps_variables);
+            return match (of(&sides.0), of(&sides.1)) {
+                (Some(left), Some(right)) => {
+                    let pairs = left.into_iter().zip(right);
+                    Some(pairs.map(|(left, right)| self.union(left, right)).collect())
+                }
+                (left, right) => left.or(right),
+            };
+        }
         let lookup = Lookup {
             bindings: bindings.clone(),
             ..Lookup::named(access.name()?, false)
@@ -162,9 +199,9 @@ impl<'a> Analysis<'a> {
             ControlFlow::Break(())
         };
         let _ = if access.is(Kind::UnqualifiedAccess) {
-            self.each_in_scope(access, Some(&receiver), &lookup, visit)
+            self.each_in_scope(access, Some(receiver), &lookup, visit)
         } else {
-            self.each_member(&receiver, &lookup, visit)
+            self.each_member(receiver, &lookup, visit)
         };
         types
     }

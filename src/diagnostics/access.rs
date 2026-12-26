@@ -187,8 +187,9 @@ impl<'a> Checker<'_, 'a> {
             Some("toMap") => base.mapping,
             _ => return,
         };
-        let converts = |element: Element<'a>| element.node().and_then(Node::owner) == Some(object);
-        if !analysis.access_target(conversion).is_some_and(converts) {
+        // A `Dynamic|Mapping` is converted because a `Dynamic` has none of a mapping's methods.
+        let receiver = analysis.receiver_type(conversion, &Bindings::default());
+        if receiver.is_unknown() || !analysis.is_subtype(&receiver, &Type::class(object)) {
             return;
         }
         let name = target.name().unwrap_or_default();

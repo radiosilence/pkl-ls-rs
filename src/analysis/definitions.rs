@@ -1,6 +1,6 @@
 //! The types of definitions, and those that are written out.
 
-use super::{Analysis, Bindings, Task, Type, TypeKind};
+use super::{Analysis, Bindings, Task, Type, TypeKind, Value};
 use crate::syntax::{Kind, Node};
 
 /// What to put in for parts of a type as it is written.
@@ -57,7 +57,16 @@ impl<'a> Analysis<'a> {
             Kind::ParenthesizedType | Kind::DefaultUnionType => part(written.type_child()),
             Kind::NullableType => self.nullable(part(written.type_child())),
             Kind::UnionType => self.union_of(written.types().map(|ty| part(Some(ty)))),
-            Kind::ConstrainedType => part(written.type_child()).with_constraint(Some(written)),
+            Kind::ConstrainedType => {
+                let ty = part(written.type_child()).with_constraint(Some(written));
+                // `List.mapNonNull()` returns a `List<Result(this != null)>`.
+                if self.is_nullable(&ty) && self.failed_condition(&ty, Some(&Value::Null)).is_some()
+                {
+                    self.non_null(&ty).with_constraint(Some(written))
+                } else {
+                    ty
+                }
+            }
             // The parameters come first, and then the result.
             Kind::FunctionType => {
                 self.function_type(written.types().map(|ty| part(Some(ty))).collect())

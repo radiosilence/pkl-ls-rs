@@ -51,7 +51,14 @@ impl DocComment {
     /// Every link that is not to a place on the web, which is one that Markdown knows no
     /// definition of.
     pub fn links(&self) -> impl Iterator<Item = DocLink<'_>> {
-        let define = |_: BrokenLink<'_>| Some((CowStr::Borrowed(""), CowStr::Borrowed("")));
+        let define = |link: BrokenLink<'_>| {
+            // In `conditions[x]`, the brackets are part of what is written about.
+            let is_apart = !self.text[..link.span.start].ends_with(|before: char| {
+                before.is_alphanumeric() || matches!(before, '_' | ']' | ')' | '`')
+            });
+            (is_apart && is_path(&link.reference))
+                .then_some((CowStr::Borrowed(""), CowStr::Borrowed("")))
+        };
         Parser::new_with_broken_link_callback(&self.text, Options::empty(), Some(define))
             .into_offset_iter()
             .filter_map(|(event, mut range)| {
@@ -94,6 +101,20 @@ impl DocComment {
         let (start, source) = self.lines[after - 1];
         source + (offset - start)
     }
+}
+
+/// Whether some text could name something in Pkl, if with quotes that it lacks.
+fn is_path(text: &str) -> bool {
+    text.strip_suffix("()")
+        .unwrap_or(text)
+        .split('.')
+        .all(|name| {
+            let is_quoted = name.len() > 2 && name.starts_with('`') && name.ends_with('`');
+            let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '-');
+            is_quoted
+                || name.starts_with(|c: char| is_part(c) && !c.is_numeric())
+                    && name.chars().all(is_part)
+        })
 }
 
 impl<'d> DocLink<'d> {
@@ -169,6 +190,17 @@ foo = 1";
                     assert!(path.ends_with(&source[range]), "{path}");
                 }
             }
+        });
+    }
+    #[test]
+    fn brackets_in_prose_are_no_links() {
+        let source = "\
+/// Between [200-299], as major[.minor][.patch], in conditions[x] or `a`[b], like [{in}.] and
+/// [\"a\", \"b\"], but [cancel-in-progress] and ([$ref]) and [Foo.`x y`].
+foo = 1";
+        with_comment(source, |comment| {
+            let targets: Vec<_> = comment.links().map(|link| link.target()).collect();
+            assert_eq!(targets, ["cancel-in-progress", "$ref", "Foo.`x y`"]);
         });
     }
 }

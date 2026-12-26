@@ -120,7 +120,7 @@ impl<'a> Query<'_, 'a> {
         Substitution {
             bindings: bindings.clone(),
             keeps_variables: self.keeps_variables,
-            this: Some(self.receiver.clone()),
+            this: Some(self.analysis.this_in_call(self.access, &self.receiver)),
         }
     }
 
