@@ -2,7 +2,7 @@
 
 use lsp_types::{DocumentSymbol, Location, SymbolInformation, SymbolKind, SymbolTag};
 
-use super::{Client, Request, name_range};
+use super::{Client, MAX_NESTING, Request, name_range};
 use crate::{
     analysis::Analysis,
     render,
@@ -15,22 +15,25 @@ const MAX_SYMBOLS: usize = 512;
 
 impl<'a> Request<'a> {
     pub fn document_symbols(&self) -> Vec<DocumentSymbol> {
-        self.symbols_in(self.file.module())
+        self.symbols_in(self.file.module(), 0)
     }
 
-    fn symbols_in(&self, owner: Node<'a>) -> Vec<DocumentSymbol> {
+    fn symbols_in(&self, owner: Node<'a>, depth: usize) -> Vec<DocumentSymbol> {
+        if depth == MAX_NESTING {
+            return Vec::new();
+        }
         let mut symbols = Vec::new();
         let mut elements = 0;
         for member in owner.children() {
             match member.kind() {
-                Kind::ClassBody => symbols.extend(self.symbols_in(member)),
+                Kind::ClassBody => symbols.extend(self.symbols_in(member, depth)),
                 // What a generator makes are members of the object around it.
                 Kind::ForGenerator | Kind::WhenGenerator => {
                     let bodies = member.object_bodies();
-                    symbols.extend(bodies.flat_map(|body| self.symbols_in(body)));
+                    symbols.extend(bodies.flat_map(|body| self.symbols_in(body, depth)));
                 }
                 Kind::ObjectElement => {
-                    let children = self.symbols_in_value(member);
+                    let children = self.symbols_in_value(member, depth + 1);
                     // The outline of a list of plain values is no shorter than the list.
                     if !children.is_empty() {
                         let name = format!("[{elements}]");
@@ -40,16 +43,16 @@ impl<'a> Request<'a> {
                 }
                 Kind::ObjectEntry => {
                     if let Some(key) = member.key() {
-                        let children = self.symbols_in_value(member);
+                        let children = self.symbols_in_value(member, depth + 1);
                         symbols.push(self.symbol(member, on_one_line(key), children));
                     }
                 }
                 kind if kind.is_property() || kind.is_method() || kind.is_type_def() => {
                     if let Some(name) = member.name() {
                         let children = if kind.is_type_def() {
-                            self.symbols_in(member)
+                            self.symbols_in(member, depth + 1)
                         } else {
-                            self.symbols_in_value(member)
+                            self.symbols_in_value(member, depth + 1)
                         };
                         symbols.push(self.symbol(member, name.to_owned(), children));
                     }
@@ -61,7 +64,7 @@ impl<'a> Request<'a> {
     }
 
     /// The members of the objects that a member is given, whether or not with `new`.
-    fn symbols_in_value(&self, member: Node<'a>) -> Vec<DocumentSymbol> {
+    fn symbols_in_value(&self, member: Node<'a>, depth: usize) -> Vec<DocumentSymbol> {
         let bodies = member.object_bodies();
         let value = member
             .value()
@@ -69,7 +72,7 @@ impl<'a> Request<'a> {
         let of_value = value.into_iter().flat_map(Node::object_bodies);
         bodies
             .chain(of_value)
-            .flat_map(|body| self.symbols_in(body))
+            .flat_map(|body| self.symbols_in(body, depth))
             .collect()
     }
 

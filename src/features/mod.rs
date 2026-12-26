@@ -44,6 +44,10 @@ pub use symbols::workspace_symbols;
 pub use tokens::legend;
 pub use urls::Copies;
 
+/// How deep an answer goes. Parsers of JSON, such as an editor's, commonly give up at 128 levels,
+/// and each step takes two of those.
+const MAX_NESTING: usize = 50;
+
 /// What an editor can do, and how it wants to be answered.
 #[derive(Debug, Default)]
 pub struct Client {

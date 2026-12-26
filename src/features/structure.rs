@@ -2,7 +2,7 @@
 
 use lsp_types::{FoldingRange, FoldingRangeKind, Position, SelectionRange};
 
-use super::Request;
+use super::{MAX_NESTING, Request};
 use crate::syntax::{Kind, Node};
 
 impl<'a> Request<'a> {
@@ -68,6 +68,8 @@ impl<'a> Request<'a> {
                 }
                 steps.push(node.range());
             }
+            steps.dedup();
+            steps.truncate(MAX_NESTING);
             steps.push(0..self.file.text().len());
             steps.dedup();
             let mut selection: Option<SelectionRange> = None;

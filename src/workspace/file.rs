@@ -76,11 +76,11 @@ impl File {
     }
 
     pub fn range(&self, range: std::ops::Range<usize>, encoding: Encoding) -> Range {
-        self.lines.range(self.text(), range, encoding)
+        self.lines.range(range, encoding)
     }
 
     pub fn position(&self, offset: usize, encoding: Encoding) -> Position {
-        self.lines.position(self.text(), offset, encoding)
+        self.lines.position(offset, encoding)
     }
 
     pub fn offset(&self, position: Position, encoding: Encoding) -> usize {
