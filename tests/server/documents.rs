@@ -186,3 +186,23 @@ fn the_grammar_that_is_formatted_to_is_a_setting() {
     assert!(has_trailing_comma(&formatted("2".into())));
     assert!(has_trailing_comma(&formatted(Value::Null)));
 }
+
+#[test]
+fn a_module_can_be_nested_as_deeply_as_it_likes() {
+    let mut client = Setup::default().start();
+    for (open, close) in [
+        ("(", ")"),
+        ("new { a = ", " }"),
+        ("!", ""),
+        ("if (true) 1 else ", ""),
+    ] {
+        let text = format!("foo = {}1{}", open.repeat(20_000), close.repeat(20_000));
+        let uri = client.open("deep.pkl", &text);
+        client.problems(&uri);
+        client.at("textDocument/hover", &uri, 0, 6);
+        let document = json!({ "textDocument": { "uri": uri } });
+        client.request("textDocument/semanticTokens/full", document.clone());
+        client.request("textDocument/documentSymbol", document.clone());
+        client.request("textDocument/foldingRange", document);
+    }
+}

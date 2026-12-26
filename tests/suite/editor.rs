@@ -34,7 +34,7 @@ impl Editor {
 
     pub fn empty() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let mut workspace = Workspace::new(Vec::new());
+        let mut workspace = Workspace::new(vec![folder.path().join(".cache")]);
         workspace.set_folders(vec![folder.path().to_owned()]);
         Self {
             workspace,
@@ -106,6 +106,26 @@ impl Editor {
         }
         archive.finish().unwrap();
         path
+    }
+
+    /// Puts a package where Pkl would have downloaded it to. Its URI is without the scheme.
+    pub fn package(&self, uri: &str, dependencies: &[(&str, &str)], entries: &[(&str, &str)]) {
+        let name = uri.rsplit('/').next().unwrap();
+        let base = format!(".cache/package-2/{uri}/{name}");
+        self.archive(&format!("{base}.zip"), entries);
+        let dependencies: serde_json::Map<_, _> = dependencies
+            .iter()
+            .map(|(name, uri)| {
+                let dependency = serde_json::json!({ "uri": format!("package://{uri}") });
+                ((*name).to_owned(), dependency)
+            })
+            .collect();
+        let metadata = serde_json::json!({
+            "packageUri": format!("package://{uri}"),
+            "dependencies": dependencies,
+        });
+        let path = self.folder().join(format!("{base}.json"));
+        fs::write(path, metadata.to_string()).unwrap();
     }
 
     pub fn set_modulepath(&mut self, names: &[&str]) {
