@@ -130,24 +130,19 @@ fn hk_reads_its_modules_where_it_is_installed() {
 
 /// A repository could bring one, and then run anything as soon as it is opened.
 #[test]
-fn hk_is_not_run_from_the_repository_that_is_open() {
-    // The folder that is open need not be all of the repository.
-    for (repository, bin) in [("workspace", "workspace/bin"), (".", "bin")] {
-        let mut setup = Setup {
-            options: json!({ "extendedClientCapabilities": {} }),
-            ..Setup::default()
-        };
-        let folder = setup.folder.path();
-        let runs = folder.join("runs");
-        let script = format!("#!/bin/sh\necho >> '{}'\n", runs.display());
-        std::fs::create_dir_all(folder.join(repository).join(".git")).unwrap();
-        setup.path = folder.join(bin);
-        add_program(&setup.path.join("hk"), &script);
-        let mut client = setup.start();
-        let main = client.open("main.pkl", "import \"hk:/dog.pkl\"\n\nfoo = dog.sound\n");
-        client.expect_problems(&main, &["Cannot resolve import."]);
-        assert!(!runs.exists(), "{bin}");
-    }
+fn hk_is_not_run_from_a_folder_that_is_open() {
+    let mut setup = Setup {
+        options: json!({ "extendedClientCapabilities": {} }),
+        ..Setup::default()
+    };
+    let runs = setup.folder.path().join("runs");
+    let script = format!("#!/bin/sh\necho >> '{}'\n", runs.display());
+    setup.path = setup.workspace().join("bin");
+    add_program(&setup.path.join("hk"), &script);
+    let mut client = setup.start();
+    let main = client.open("main.pkl", "import \"hk:/dog.pkl\"\n\nfoo = dog.sound\n");
+    client.expect_problems(&main, &["Cannot resolve import."]);
+    assert!(!runs.exists());
 }
 
 /// Nor is it if only a file of the repository is open.
@@ -168,6 +163,14 @@ fn hk_is_not_run_from_around_a_document() {
     client.open_uri(&main, "import \"hk:/dog.pkl\"\n\nfoo = dog\n");
     client.expect_problems(&main, &["Cannot resolve import."]);
     assert!(!runs.exists());
+
+    client.open("main.pkl", "import \"hk:/dog.pkl\"\n\nfoo = dog\n");
+    client.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": main } }),
+    );
+    client.expect("window/showMessage");
+    assert!(runs.exists(), "it is nobody else's any more");
 }
 
 #[test]

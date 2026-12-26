@@ -45,6 +45,7 @@ fn main() -> ExitCode {
             LevelFilter::WARN
         });
     tracing_subscriber::registry().with(log).init();
+    let is_server = matches!(cli.command, None | Some(Command::Lsp));
     let result = match cli.command {
         // Nobody types the protocol.
         None if std::io::stdin().is_terminal() => Cli::command()
@@ -60,7 +61,8 @@ fn main() -> ExitCode {
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
             eprintln!("pkls: {error:#}");
-            ExitCode::from(2)
+            // The protocol has a number for this, and a command has 1 for what it finds.
+            ExitCode::from(if is_server { 1 } else { 2 })
         }
     }
 }

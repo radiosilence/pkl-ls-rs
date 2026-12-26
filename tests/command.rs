@@ -141,7 +141,9 @@ fn a_project_that_is_not_synced_is_named() {
     let (code, _, errors) = run(&folder, &["check"], "");
     assert_eq!(code, 0);
     assert!(errors.starts_with("PklProject is not synced"), "{errors}");
-    // There is no `pkl` in this test.
+    // There is no `pkl` in this test, and no need for it without a project.
+    let without = self::folder(&[("a.pkl", "foo = 1\n")]);
+    assert_eq!(run(&without, &["check", "--sync"], "").0, 0);
     let (code, _, errors) = run(&folder, &["check", "--sync"], "");
     assert_eq!(code, 2);
     assert!(errors.contains("no `pkl` on the PATH"), "{errors}");
@@ -255,7 +257,12 @@ esac
 
     #[test]
     fn hk_is_not_run_from_the_repository() {
-        let folder = folder(&[(".git/HEAD", ""), ("src/a.pkl", "import \"hk:/x.pkl\"\n")]);
+        let folder = folder(&[
+            (".git/HEAD", ""),
+            // What claims to be a repository does not hide the one around it.
+            ("src/.hg/x", ""),
+            ("src/a.pkl", "import \"hk:/x.pkl\"\n"),
+        ]);
         let runs = folder.path().join("runs");
         let script = format!("#!/bin/sh\necho >> '{}'\n", runs.display());
         add_program(&folder, "here/bin/hk", &script);
@@ -263,6 +270,20 @@ esac
         for path in [".", "src", "src/a.pkl"] {
             run(&folder, &["check", path], "");
             assert!(!runs.exists(), "{path}");
+        }
+    }
+
+    /// The home directory is around the user's programs, and is no repository's.
+    #[test]
+    fn hk_is_run_from_the_home_directory() {
+        let folder = folder(&[("a.pkl", "import \"hk:/x.pkl\"\n")]);
+        let runs = folder.path().join("runs");
+        let script = format!("#!/bin/sh\necho >> '{}'\n", runs.display());
+        add_program(&folder, "bin/hk", &script);
+        for path in ["here", "."] {
+            run_in(&folder, "..", &["check", path], "");
+            assert!(runs.exists(), "{path}");
+            fs::remove_file(&runs).unwrap();
         }
     }
 }

@@ -19,7 +19,7 @@ use crate::{
     readers::{self, Readers},
     sync::{Cli, Synced, load_all, on_path, sync},
     syntax::{Encoding, LineIndex},
-    workspace::{Found, PROJECT_FILE, Place, Settings, Workspace, discover, repository_of},
+    workspace::{Found, PROJECT_FILE, Place, Settings, Workspace, discover, repositories_of},
 };
 
 #[derive(Args)]
@@ -63,11 +63,12 @@ impl Check {
             false => path.parent(),
         });
         // A repository may have a standard library of its own, wherever in it the modules are.
-        let folders = folders.flat_map(|folder| [Some(folder), repository_of(folder)]);
+        let folders = folders.flat_map(|folder| [Some(folder), repositories_of(folder).next()]);
         let folders: Vec<_> = folders.flatten().map(Path::to_owned).collect();
         let mut workspace = Workspace::default();
         workspace.set_folders(folders.clone());
         let current = std::env::current_dir().ok();
+        let current = current.filter(|it| repositories_of(it).next().is_some());
         let untrusted: Vec<_> = folders.into_iter().chain(current).collect();
         workspace.set_settings(Settings {
             cli: on_path("pkl", &[]),
@@ -200,10 +201,6 @@ fn fetch_wanted(workspace: &mut Workspace, readers: &Readers) -> bool {
 
 /// Asks Pkl about the projects in some paths and around them.
 fn sync_projects(workspace: &mut Workspace, paths: &[PathBuf]) -> Result<()> {
-    let cli = workspace.settings().cli.as_deref();
-    let cli = cli.ok_or_else(|| anyhow!("there is no `pkl` on the PATH to sync projects with"))?;
-    let cache = workspace.cache();
-    let cache = cache.ok_or_else(|| anyhow!("there is no directory to keep packages in"))?;
     // What is learnt of a folder is kept for all of it, so all of it has to be looked at.
     let folders = paths.iter().filter_map(|path| {
         let around = workspace.project_directory(&Place::Disk(path.clone()));
@@ -211,6 +208,13 @@ fn sync_projects(workspace: &mut Workspace, paths: &[PathBuf]) -> Result<()> {
     });
     let folders: Vec<_> = folders.collect();
     let Found { projects, .. } = discover(&folders, &[]);
+    if projects.is_empty() {
+        return Ok(());
+    }
+    let cli = workspace.settings().cli.as_deref();
+    let cli = cli.ok_or_else(|| anyhow!("there is no `pkl` on the PATH to sync projects with"))?;
+    let cache = workspace.cache();
+    let cache = cache.ok_or_else(|| anyhow!("there is no directory to keep packages in"))?;
     let before = workspace.projects().cloned().collect();
     let Synced { projects, errors } = sync(&Cli::new(cli), &folders, &projects, before, cache);
     if !errors.is_empty() {

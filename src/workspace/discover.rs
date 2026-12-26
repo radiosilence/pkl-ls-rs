@@ -13,10 +13,10 @@ const LEFT_OUT: [&str; 6] = [".git", ".hg", ".jj", ".svn", ".pkl-lsp", "node_mod
 /// What a repository has at its root.
 const REPOSITORY: [&str; 4] = [".git", ".hg", ".jj", ".svn"];
 
-/// The root of the repository that a path is in.
-pub fn repository_of(path: &Path) -> Option<&Path> {
+/// The roots of the repositories that a path is in, from the innermost outwards.
+pub fn repositories_of(path: &Path) -> impl Iterator<Item = &Path> {
     let is_root = |folder: &&Path| REPOSITORY.iter().any(|name| folder.join(name).exists());
-    path.ancestors().find(is_root)
+    path.ancestors().filter(is_root)
 }
 
 /// What there is to find in the folders of a workspace.

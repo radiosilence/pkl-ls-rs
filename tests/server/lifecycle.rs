@@ -17,6 +17,13 @@ fn it_stops_when_it_is_told_to() {
 }
 
 #[test]
+fn it_says_so_if_it_was_not_told_to_shut_down_first() {
+    let mut client = Setup::default().start();
+    client.notify("exit", Value::Null);
+    assert_eq!(client.wait_for_exit().code(), Some(1));
+}
+
+#[test]
 fn it_stops_when_the_editor_goes_away() {
     let mut client = Setup::default().start();
     assert!(!client.vanish().success());
