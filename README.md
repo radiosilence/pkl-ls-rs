@@ -184,7 +184,7 @@ The commands `pkl.syncProjects` and `pkl.downloadPackage` are offered to editors
 
 ### What it runs
 
-`pkl` evaluates a project only after you agree to sync it. External readers are started for the schemes that your settings or a synced project declare. `hk read` is started for a module that imports from `hk:`, if `hk` is on the `PATH`; like an import from `https:`, one from `hk:/git/` is fetched, by hk. What `pkl` said about a project is kept in your own cache folder, so a repository cannot bring a reader that runs when it is opened. Modules imported from `https:` are fetched when something needs them.
+`pkl` evaluates a project only after you agree to sync it. External readers are started for the schemes that your settings or a synced project declare. `hk read` is started for a module that imports from `hk:`, if `hk` is on the `PATH` and not in a folder that is open; like an import from `https:`, one from `hk:/git/` is fetched, by hk. What `pkl` said about a project is kept in your own cache folder, so a repository cannot bring a reader that runs when it is opened. Modules imported from `https:` are fetched when something needs them.
 
 ## Differences
 

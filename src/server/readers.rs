@@ -30,6 +30,10 @@ impl Server {
             && reader.project.is_none()
         {
             let scheme = &reader.scheme;
+            if !self.workspace.is_declared(reader) {
+                tracing::warn!(%scheme, "a reader that is installed does not work: {error}");
+                return;
+            }
             let message =
                 format!("Invalid external module reader for scheme \"{scheme}\". {error}.");
             let button = "Configure external readers";

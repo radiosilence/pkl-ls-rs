@@ -179,9 +179,20 @@ impl Workspace {
             .collect()
     }
 
+    /// Whether a project or the settings say that there is this reader, and it is not one that is
+    /// known by itself.
+    pub fn is_declared(&self, reader: &Reader) -> bool {
+        reader.project.is_some() || self.settings.readers.contains_key(&*reader.scheme)
+    }
+
+    /// What was heard of a reader so far.
+    pub fn heard_spec(&self, reader: &Reader) -> Option<&Result<Spec, String>> {
+        self.specs.get(reader)
+    }
+
     /// What a reader can do or what is wrong with it, or `None` if that is yet to be heard.
     pub fn spec(&self, reader: &Reader) -> Option<&Result<Spec, String>> {
-        let spec = self.specs.get(reader);
+        let spec = self.heard_spec(reader);
         if spec.is_none() {
             self.want(Want::Reader(reader.clone()));
         }

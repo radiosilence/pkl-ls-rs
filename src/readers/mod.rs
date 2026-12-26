@@ -8,20 +8,26 @@ mod process;
 
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
+use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use thiserror::Error;
 
-use crate::workspace::{Element, ReaderCommand, ReaderKind, Spec};
+use crate::{
+    sync::on_path,
+    workspace::{Element, ReaderCommand, ReaderKind, Spec},
+};
 use message::{Answer, Question};
 use process::Process;
 
 /// How long a reader that failed is left alone at least, so that not everything that waits for it
-/// does so in vain. One that took long to fail is left alone for ten times as long.
+/// does so in vain. One that took long to fail is left alone for ten times as long, up to a limit.
 const REST: Duration = Duration::from_secs(2);
+const LONGEST_REST: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ReaderError {
@@ -36,6 +42,20 @@ pub enum ReaderError {
     /// What the reader itself says went wrong.
     #[error("{0}")]
     Refused(String),
+}
+
+/// The readers of modules that are part of installed programs with a scheme of their own, unless
+/// the program is in one of some folders: a repository must not be able to bring it.
+pub fn installed(folders: &[PathBuf]) -> IndexMap<String, ReaderCommand> {
+    // hk, which runs git hooks, passes this to Pkl itself when it evaluates its configuration.
+    let hk = on_path("hk", folders).map(|path| ReaderCommand {
+        executable: path.to_string_lossy().into_owned(),
+        arguments: Some(vec!["read".into()]),
+        working_dir: None,
+    });
+    hk.map(|command| ("hk".into(), command))
+        .into_iter()
+        .collect()
 }
 
 /// The readers that were needed so far, with one process for all that are started the same way.
@@ -63,7 +83,12 @@ impl Running {
             self.process = None;
         }
         let begun = Instant::now();
-        let failed = |error| (Instant::now() + REST.max(begun.elapsed() * 10), error);
+        let failed = |error| {
+            (
+                Instant::now() + (begun.elapsed() * 10).clamp(REST, LONGEST_REST),
+                error,
+            )
+        };
         let process = self
             .process
             .get_or_insert_with(|| Process::start(command).map_err(failed));
