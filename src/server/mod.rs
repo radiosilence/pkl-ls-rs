@@ -32,16 +32,16 @@ use serde_json::json;
 
 use crate::{
     features::Client,
-    workspace::{Found, PackageUri, Place, Want, Workspace},
+    workspace::{Found, PackageUri, Place, Workspace},
 };
 use client::Abilities;
 use jobs::{Event, Jobs};
 use outbox::{Outbox, Question};
 use problems::Published;
 
-/// The stack of the loop. What a module's nesting allows for is far less, but frames are large
-/// without optimisations.
-const STACK: usize = 128 << 20;
+/// The stack of the loop, and of a command. What a module's nesting allows for is far less, but
+/// frames are large without optimisations.
+pub(crate) const STACK: usize = 128 << 20;
 
 /// How long an editor can take to say what the settings are. If it does so later, they are taken
 /// then.
@@ -358,11 +358,7 @@ impl Server {
         let wanted = self.workspace.take_wanted();
         self.fetching += wanted.len();
         for want in wanted {
-            let reader = match &want {
-                Want::Reader(reader) => Some(reader.clone()),
-                Want::Module(place) | Want::Listing(place) => place.reader(),
-            };
-            let command = reader.and_then(|reader| self.workspace.reader_command(&reader));
+            let command = self.workspace.command_for(&want);
             self.jobs.fetch(want, command);
         }
     }

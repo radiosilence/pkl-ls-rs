@@ -1,0 +1,1 @@
+- **`pkls check` and `pkls fmt`** report problems and format modules without an editor, for a terminal, a git hook or CI. `check` can write its findings as GitHub Actions annotations.

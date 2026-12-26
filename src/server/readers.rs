@@ -22,6 +22,17 @@ impl Server {
         readers::installed(&folders.chain(documents).collect::<Vec<_>>())
     }
 
+    /// Looks for the readers of installed programs again if a document outside of the folders was
+    /// opened or closed.
+    pub(super) fn find_readers_for(&mut self, place: &Place) {
+        let folders = self.workspace.folders();
+        if let Place::Disk(path) = place
+            && !folders.iter().any(|folder| path.starts_with(folder))
+        {
+            self.find_readers();
+        }
+    }
+
     /// Looks for the readers of installed programs again.
     pub(super) fn find_readers(&mut self) {
         let known_readers = self.installed_readers();
@@ -33,6 +44,7 @@ impl Server {
             };
             self.workspace.set_settings(settings);
             self.forget_readers();
+            self.change_everything();
         }
     }
 

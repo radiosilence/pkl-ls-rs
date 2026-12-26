@@ -1,26 +1,15 @@
 //! What takes too long to wait for, done on threads that tell of it when they are done.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
-    readers::{Late, ReaderError, Readers, Reading},
+    fetch::{self, Fetched},
+    readers::{Late, Readers},
     sync::{Cli, CliError, Synced, sync},
-    workspace::{
-        Delivery, Found, PackageUri, Place, Project, ReaderCommand, Uri, Want, discover, read_text,
-    },
+    workspace::{Delivery, Found, PackageUri, Place, Project, ReaderCommand, Want, discover},
 };
-
-/// How long a module from the web can take.
-const TIMEOUT: Duration = Duration::from_secs(10);
-
-/// How many modules are got at the same time.
-const WORKERS: usize = 8;
 
 /// What became of a job.
 pub enum Event {
@@ -84,14 +73,17 @@ impl Jobs {
         let origin = Origin::Readers(self.stops);
         let fetch = Box::new(move || {
             let Some(command) = command else {
-                return Event::Fetched(Some(fetch_from_web(want)), Origin::Web);
+                return Event::Fetched(Some(fetch::from_web(want)), Origin::Web);
             };
-            match readers.upgrade() {
-                Some(readers) => ask_reader(&readers, &command, want, origin),
-                None => Event::Fetched(None, origin),
+            let Some(readers) = readers.upgrade() else {
+                return Event::Fetched(None, origin);
+            };
+            match fetch::from_reader(&readers, &command, want) {
+                Fetched::Here(delivery) => Event::Fetched(Some(delivery), origin),
+                Fetched::Late(place, late) => Event::Late(place, late, origin),
             }
         });
-        if self.fetches.send(fetch).is_ok() && self.workers < WORKERS {
+        if self.fetches.send(fetch).is_ok() && self.workers < fetch::WORKERS {
             self.workers += 1;
             let (queue, sender) = (self.queue.clone(), self.sender.clone());
             spawn("fetch", move || {
@@ -107,7 +99,7 @@ impl Jobs {
     /// Waits for a module that a reader needs long for.
     pub fn finish(&self, place: Place, late: Late, origin: Origin) {
         self.start("late module", move || {
-            Event::Arrived(read(place, late.finish()), origin)
+            Event::Arrived(fetch::finish(place, late), origin)
         });
     }
 
@@ -153,68 +145,4 @@ fn spawn(name: &str, run: impl FnOnce() + Send + 'static) {
     if let Err(error) = thread.spawn(run) {
         tracing::error!(%error, name, "cannot start a thread");
     }
-}
-
-fn fetch_from_web(want: Want) -> Delivery {
-    match want {
-        Want::Module(place) => {
-            let text = match &place {
-                Place::Https(uri) => fetch(uri)
-                    .inspect_err(|error| tracing::warn!(%uri, "cannot fetch a module: {error:#}"))
-                    .ok(),
-                _ => None,
-            };
-            Delivery::Module(place, text)
-        }
-        // Only a reader has these, and there is none.
-        Want::Listing(place) => Delivery::Listing(place, Vec::new()),
-        Want::Reader(reader) => Delivery::Reader(reader, Err("It is not declared any more".into())),
-    }
-}
-
-/// Gets something from a reader, or says which module it needs long for.
-fn ask_reader(readers: &Readers, command: &ReaderCommand, want: Want, origin: Origin) -> Event {
-    let delivery = match want {
-        Want::Module(Place::External { uri, project }) => {
-            let reading = readers.read(command, &uri.scheme, &uri.to_string());
-            let place = Place::External { uri, project };
-            match reading {
-                Reading::Done(text) => read(place, text),
-                Reading::Late(late) => return Event::Late(place, late, origin),
-            }
-        }
-        Want::Listing(Place::External { uri, project }) => {
-            let elements = readers
-                .list(command, &uri.scheme, &uri.to_string())
-                .inspect_err(|error| tracing::warn!(%uri, "a reader failed: {error}"));
-            let directory = Place::External { uri, project };
-            Delivery::Listing(directory, elements.unwrap_or_default())
-        }
-        Want::Reader(reader) => {
-            let spec = readers.spec(command, reader.kind, &reader.scheme);
-            Delivery::Reader(reader, spec.map_err(|error| error.to_string()))
-        }
-        want => fetch_from_web(want),
-    };
-    Event::Fetched(Some(delivery), origin)
-}
-
-/// What a reader said of a module.
-fn read(place: Place, text: Result<String, ReaderError>) -> Delivery {
-    let text = text.inspect_err(|error| tracing::warn!(?place, "a reader failed: {error}"));
-    Delivery::Module(place, text.ok())
-}
-
-/// Gets a module, following redirects only to where it is as safe from changes on the way.
-fn fetch(uri: &Uri) -> anyhow::Result<String> {
-    static CLIENT: LazyLock<reqwest::Result<reqwest::blocking::Client>> = LazyLock::new(|| {
-        reqwest::blocking::Client::builder()
-            .https_only(true)
-            .timeout(TIMEOUT)
-            .user_agent("pkls")
-            .build()
-    });
-    let client = CLIENT.as_ref()?;
-    let response = client.get(uri.to_string()).send()?.error_for_status()?;
-    Ok(read_text(response)?)
 }
