@@ -4,7 +4,7 @@
 use std::{sync::LazyLock, time::Duration};
 
 use crate::{
-    readers::{ReaderError, Readers},
+    readers::{Late, ReaderError, Readers, Reading},
     workspace::{Delivery, Place, ReaderCommand, Uri, Want, read_text},
 };
 
@@ -32,20 +32,28 @@ pub fn from_web(want: Want) -> Delivery {
     }
 }
 
+/// What came of asking an external reader.
+pub enum Fetched {
+    Here(Delivery),
+    /// It needs long for a module.
+    Late(Place, Late),
+}
+
 /// Gets something from an external reader, which is started if it is not running.
-pub fn from_reader(readers: &Readers, command: &ReaderCommand, want: Want) -> Delivery {
-    let warn = |uri: &Uri, error: &ReaderError| tracing::warn!(%uri, "a reader failed: {error}");
-    match want {
+pub fn from_reader(readers: &Readers, command: &ReaderCommand, want: Want) -> Fetched {
+    Fetched::Here(match want {
         Want::Module(Place::External { uri, project }) => {
-            let text = readers
-                .read(command, &uri.scheme, &uri.to_string())
-                .inspect_err(|error| warn(&uri, error));
-            Delivery::Module(Place::External { uri, project }, text.ok())
+            let reading = readers.read(command, &uri.scheme, &uri.to_string());
+            let place = Place::External { uri, project };
+            match reading {
+                Reading::Done(text) => read(place, text),
+                Reading::Late(late) => return Fetched::Late(place, late),
+            }
         }
         Want::Listing(Place::External { uri, project }) => {
             let elements = readers
                 .list(command, &uri.scheme, &uri.to_string())
-                .inspect_err(|error| warn(&uri, error));
+                .inspect_err(|error| tracing::warn!(%uri, "a reader failed: {error}"));
             let directory = Place::External { uri, project };
             Delivery::Listing(directory, elements.unwrap_or_default())
         }
@@ -54,7 +62,18 @@ pub fn from_reader(readers: &Readers, command: &ReaderCommand, want: Want) -> De
             Delivery::Reader(reader, spec.map_err(|error| error.to_string()))
         }
         want => from_web(want),
-    }
+    })
+}
+
+/// Waits for a module that a reader needs long for.
+pub fn finish(place: Place, late: Late) -> Delivery {
+    read(place, late.finish())
+}
+
+/// What a reader said of a module.
+fn read(place: Place, text: Result<String, ReaderError>) -> Delivery {
+    let text = text.inspect_err(|error| tracing::warn!(?place, "a reader failed: {error}"));
+    Delivery::Module(place, text.ok())
 }
 
 /// Gets a module, following redirects only to where it is as safe from changes on the way.

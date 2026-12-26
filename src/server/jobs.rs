@@ -5,16 +5,20 @@ use std::{path::PathBuf, sync::Arc};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
-    fetch,
-    readers::Readers,
+    fetch::{self, Fetched},
+    readers::{Late, Readers},
     sync::{Cli, CliError, Synced, sync},
-    workspace::{Delivery, Found, PackageUri, Project, ReaderCommand, Want, discover},
+    workspace::{Delivery, Found, PackageUri, Place, Project, ReaderCommand, Want, discover},
 };
 
 /// What became of a job.
 pub enum Event {
     /// Something that was wanted, or `None` if the reader that has it was stopped.
     Fetched(Option<Delivery>, Origin),
+    /// A reader needs long for a module.
+    Late(Place, Late, Origin),
+    /// That module, or the news that it cannot be had.
+    Arrived(Delivery, Origin),
     Downloaded(PackageUri, Result<(), CliError>),
     Synced(Synced),
 }
@@ -71,9 +75,13 @@ impl Jobs {
             let Some(command) = command else {
                 return Event::Fetched(Some(fetch::from_web(want)), Origin::Web);
             };
-            let delivery = readers.upgrade();
-            let delivery = delivery.map(|it| fetch::from_reader(&it, &command, want));
-            Event::Fetched(delivery, origin)
+            let Some(readers) = readers.upgrade() else {
+                return Event::Fetched(None, origin);
+            };
+            match fetch::from_reader(&readers, &command, want) {
+                Fetched::Here(delivery) => Event::Fetched(Some(delivery), origin),
+                Fetched::Late(place, late) => Event::Late(place, late, origin),
+            }
         });
         if self.fetches.send(fetch).is_ok() && self.workers < fetch::WORKERS {
             self.workers += 1;
@@ -86,6 +94,13 @@ impl Jobs {
                 }
             });
         }
+    }
+
+    /// Waits for a module that a reader needs long for.
+    pub fn finish(&self, place: Place, late: Late, origin: Origin) {
+        self.start("late module", move || {
+            Event::Arrived(fetch::finish(place, late), origin)
+        });
     }
 
     /// Stops all external readers. Those needed from here on are started anew.

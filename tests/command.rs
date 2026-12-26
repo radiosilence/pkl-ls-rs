@@ -119,11 +119,16 @@ fn what_cannot_be_read_is_an_error() {
 
 #[test]
 fn a_repository_can_have_its_own_standard_library() {
-    let base = include_str!("../stdlib/base.pkl");
-    let folder = folder(&[(".git/HEAD", ""), ("stdlib/base.pkl", base)]);
-    for path in [".", "stdlib", "stdlib/base.pkl"] {
-        let (_, output, _) = run(&folder, &["check", path], "");
-        assert!(!output.contains("Cannot extend external class"), "{path}");
+    let base = concat!(include_str!("../stdlib/base.pkl"), "\nclass Added\n");
+    let folder = folder(&[
+        (".git/HEAD", ""),
+        ("stdlib/base.pkl", base),
+        ("stdlib/a.pkl", "foo: Added = new {}\n"),
+        ("b/b.pkl", "foo: Added = new {}\n"),
+    ]);
+    for path in ["b", "b/b.pkl", "stdlib/a.pkl"] {
+        let (code, output, _) = run(&folder, &["check", path], "");
+        assert_eq!((code, output.as_str()), (0, ""), "{path}");
     }
 }
 

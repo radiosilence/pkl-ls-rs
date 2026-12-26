@@ -193,7 +193,7 @@ Both take files and directories, and leave out what git ignores. They exit with 
 | `pkl.formatter.grammarVersion` | `"2"`, the default, writes trailing commas, which Pkl reads from 0.30 on. `"1"` does not |
 | `pkl.modulepath` | Directories and archives in which `modulepath:` imports are looked up |
 | `pkl.projects.excludedDirectories` | Patterns for directories to leave out when looking for projects |
-| `pkl.externalModuleReaders` | External readers by scheme, each with an `executable` and `arguments`. `hk:` needs none where [hk](https://hk.jdx.dev) is installed |
+| `pkl.externalModuleReaders` | External readers by scheme, each with an `executable` and `arguments`. `hk:` needs none where [hk](https://hk.jdx.dev) 2.14 or later is installed |
 
 They are read through `workspace/configuration`, or from the `initializationOptions` for an editor that does not answer that.
 
@@ -203,7 +203,7 @@ The commands `pkl.syncProjects` and `pkl.downloadPackage` are offered to editors
 
 ### What it runs
 
-`pkl` evaluates a project only after you agree to sync it. External readers are started for the schemes that your settings or a synced project declare. `hk read` is started for a module that imports from `hk:`, if `hk` is on the `PATH` and not in the repository that is open; like an import from `https:`, one from `hk:/git/` is fetched, by hk. What `pkl` said about a project is kept in your own cache folder, so a repository cannot bring a reader that runs when it is opened. Modules imported from `https:` are fetched when something needs them.
+`pkl` evaluates a project only after you agree to sync it. External readers are started for the schemes that your settings or a synced project declare. `hk read` is started for a module that imports from `hk:`, if `hk` is on the `PATH` and not in the repository that is open, and always in your home directory; like an import from `https:`, one from `hk:/git/` is fetched, by hk. What `pkl` said about a project is kept in your own cache folder, so a repository cannot bring a reader that runs when it is opened. Modules imported from `https:` are fetched when something needs them.
 
 ## Differences
 

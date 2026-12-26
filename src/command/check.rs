@@ -15,7 +15,7 @@ use super::{absolute, count, modules, position, print, shown};
 use crate::{
     analysis::Analysis,
     diagnostics::{self, Severity},
-    fetch,
+    fetch::{self, Fetched},
     readers::{self, Readers},
     sync::{Cli, Synced, load_all, on_path, sync},
     syntax::{Encoding, LineIndex},
@@ -178,7 +178,10 @@ fn fetch_wanted(workspace: &mut Workspace, readers: &Readers) -> bool {
         let mut deliveries = Vec::new();
         while let Some((want, command)) = next() {
             deliveries.push(match command {
-                Some(command) => fetch::from_reader(readers, &command, want),
+                Some(command) => match fetch::from_reader(readers, &command, want) {
+                    Fetched::Here(delivery) => delivery,
+                    Fetched::Late(place, late) => fetch::finish(place, late),
+                },
                 None => fetch::from_web(want),
             });
         }
