@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`pkls completions`** prints completions of the commands for bash, zsh, fish, PowerShell and Elvish. Homebrew installs them for the first three.
+
 ## 0.2.0
 
 ### Added

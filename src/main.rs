@@ -1,10 +1,14 @@
 //! The command line: serves the protocol over standard input and output, or checks and formats
 //! modules.
 
-use std::{io::IsTerminal, process::ExitCode};
+use std::{
+    io::{IsTerminal, Write},
+    process::ExitCode,
+};
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::Shell;
 use lsp_server::Connection;
 use pkl_ls::command::{self, Check, Fmt};
 use tracing_subscriber::{filter::LevelFilter, prelude::*};
@@ -29,6 +33,8 @@ enum Command {
     /// Format modules
     #[command(visible_alias = "format")]
     Fmt(Fmt),
+    /// Print a script that completes these commands in a shell
+    Completions { shell: Shell },
 }
 
 fn main() -> ExitCode {
@@ -55,6 +61,7 @@ fn main() -> ExitCode {
         None | Some(Command::Lsp) => serve().map(|()| true),
         Some(Command::Check(check)) => command::run(|| check.run()),
         Some(Command::Fmt(fmt)) => command::run(|| fmt.run()),
+        Some(Command::Completions { shell }) => complete(shell).map(|()| true),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -65,6 +72,13 @@ fn main() -> ExitCode {
             ExitCode::from(if is_server { 1 } else { 2 })
         }
     }
+}
+
+fn complete(shell: Shell) -> Result<()> {
+    // Writing it straight to standard output would panic if nobody reads all of it.
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut Cli::command(), "pkls", &mut script);
+    Ok(std::io::stdout().write_all(&script)?)
 }
 
 fn serve() -> Result<()> {

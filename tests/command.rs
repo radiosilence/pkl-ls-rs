@@ -192,6 +192,18 @@ fn standard_input_is_formatted_to_standard_output() {
     assert!(errors.starts_with("<stdin>:1:"), "{errors}");
 }
 
+#[test]
+fn shells_can_complete_the_commands() {
+    let folder = folder(&[("a.pkl", "")]);
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
+        let (code, output, _) = run(&folder, &["completions", shell], "");
+        assert_eq!(code, 0, "{shell}");
+        for name in ["check", "fmt", "annotate", "grammar-version"] {
+            assert!(output.contains(name), "{shell}: {name}");
+        }
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use std::os::unix::fs::{PermissionsExt, symlink};

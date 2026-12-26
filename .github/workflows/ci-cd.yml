@@ -650,6 +650,7 @@ jobs:
             end
             def install
               bin.install "pkls"
+              generate_completions_from_executable(bin/"pkls", "completions")
             end
             test do
               assert_match version.to_s, shell_output("#{bin}/pkls --version")
