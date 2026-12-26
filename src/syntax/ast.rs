@@ -112,7 +112,10 @@ impl<'t> Node<'t> {
     // Modules.
 
     pub fn header(self) -> Option<Self> {
-        self.child_of(Kind::ModuleHeader)
+        // It comes before anything else, and a module without one can have thousands of members.
+        let is_later = |kind: Kind| kind == Kind::Import || kind.is_module_member();
+        self.child(|kind| kind == Kind::ModuleHeader || is_later(kind))
+            .filter(|first| first.is(Kind::ModuleHeader))
     }
 
     pub fn module_clause(self) -> Option<Self> {

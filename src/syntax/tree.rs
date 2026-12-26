@@ -364,10 +364,13 @@ impl<'t> Node<'t> {
     }
 
     pub fn previous_sibling(self) -> Option<Self> {
-        self.parent()?
-            .children()
-            .take_while(|node| node.id < self.id)
-            .last()
+        // The node before this one is the parent, or the last that is in the previous sibling.
+        let before = NodeId(self.id.0.checked_sub(1)?);
+        let parent = self.parent();
+        self.tree
+            .node(before)
+            .upward()
+            .find(|node| node.parent() == parent)
     }
 
     /// The innermost node, tokens left out, that a caret at `offset` touches.
@@ -414,5 +417,26 @@ impl<'t> Iterator for Children<'t> {
             self.next = node.data().next;
             node
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn siblings_are_found_both_ways() {
+        let tree = Tree::parse("/// A.\na { b { 1 } c = 2 }\nclass D {}\n\nd = a.b\n");
+        for node in tree.root().subtree() {
+            let children: Vec<_> = node.children().collect();
+            for pair in children.windows(2) {
+                assert_eq!(pair[0].next_sibling(), Some(pair[1]));
+                assert_eq!(pair[1].previous_sibling(), Some(pair[0]));
+            }
+            if let Some(first) = children.first() {
+                assert_eq!(first.previous_sibling(), None);
+            }
+        }
+        assert_eq!(tree.root().previous_sibling(), None);
     }
 }

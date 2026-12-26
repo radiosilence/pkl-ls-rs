@@ -12,6 +12,8 @@ pub(super) struct Query<'q, 'a> {
     name: &'q str,
     /// The access the name is in, whose arguments tell what a method's result is.
     access: Option<Node<'a>>,
+    /// What is bound where the access is, which its arguments go by.
+    pub caller: Bindings<'a>,
     receiver: Type<'a>,
     pub keeps_variables: bool,
     is_non_null: bool,
@@ -30,6 +32,7 @@ impl<'a> Analysis<'a> {
             analysis: self,
             name,
             access,
+            caller: Bindings::default(),
             receiver,
             keeps_variables: false,
             is_non_null: false,
@@ -208,7 +211,7 @@ impl<'a> Query<'_, 'a> {
     fn result_type(&self, method: Node<'a>, bindings: &Bindings<'a>) -> Type<'a> {
         let base = &self.analysis.base;
         let arguments = || self.access.into_iter().flat_map(Node::arguments);
-        let type_of = |expr| self.analysis.expr_type_with(Some(expr), bindings);
+        let type_of = |expr| self.analysis.expr_type_with(Some(expr), &self.caller);
         // What these two return depends on more than their signatures say.
         if method == base.map_constructor {
             if arguments().count() < 2 {

@@ -42,6 +42,7 @@ impl<'a> Analysis<'a> {
                     ..Lookup::named(name, expr.is_property_access())
                 };
                 let mut query = self.query(name, Some(expr), this.clone());
+                query.caller = bindings.clone();
                 let _ =
                     self.each_in_scope(expr, Some(&this), &lookup, &mut |step| query.step(step));
                 query.found().unwrap_or(Type::UNKNOWN)
@@ -51,7 +52,8 @@ impl<'a> Analysis<'a> {
                     return Type::UNKNOWN;
                 };
                 let receiver = self.receiver_type(expr, bindings);
-                let query = self.query(name, Some(expr), receiver.clone());
+                let mut query = self.query(name, Some(expr), receiver.clone());
+                query.caller = bindings.clone();
                 self.member_type(&receiver, expr.is_property_access(), query)
             }
             Kind::StringExpr | Kind::MultilineStringExpr => expr

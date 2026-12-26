@@ -109,15 +109,15 @@ impl<'a> Analysis<'a> {
         let parameters = arguments
             .parent()
             .and_then(|access| self.parameter_types(access, bindings, keeps_variables));
-        let index = arguments.exprs().position(|own| own == argument);
-        let Some((parameters, index)) = parameters.zip(index) else {
+        let Some(parameters) = parameters else {
             return Type::UNKNOWN;
         };
-        match parameters.last() {
-            Some(last) if index + 1 >= parameters.len() && last.is(self.base.var_args) => {
-                last.argument(0)
-            }
-            _ => parameters.get(index).cloned().unwrap_or(Type::UNKNOWN),
+        // Only as many are looked at as there are parameters, since a list can have thousands.
+        let mut own = parameters.iter().zip(arguments.exprs());
+        match (own.find(|(_, own)| *own == argument), parameters.last()) {
+            (Some((parameter, _)), _) if !parameter.is(self.base.var_args) => parameter.clone(),
+            (_, Some(last)) if last.is(self.base.var_args) => last.argument(0),
+            _ => Type::UNKNOWN,
         }
     }
 

@@ -430,3 +430,19 @@ typealias ByName<Value> = Mapping<String, Value>
 ",
     );
 }
+
+/// Each function's parameter depends on all calls before it, which are only to be looked at once.
+#[test]
+fn a_long_chain_of_calls_is_followed() {
+    let chain = ".map((it) -> it + 1)".repeat(100);
+    let text = format!("local xs = List(1){chain}.map((it) -> it + 0.5)");
+    assert_correct(&format!("{text}\nx: Float = xs.first"));
+    assert_errors(&format!("{text}\nx: Int = xs.first"));
+}
+
+#[test]
+fn every_argument_after_the_first_is_of_the_type_of_the_last_parameter() {
+    assert_correct("local a: Listing<Int> = new { 1 }\nb = List(1, a, \"c\")\nc = Map(1, 2, 3, 4)");
+    assert_correct("a = IntSeq(1, 2)\nb = \"c\".replaceAll(\"d\", \"e\")");
+    assert_errors("b = \"c\".replaceAll(\"d\", 1)");
+}
