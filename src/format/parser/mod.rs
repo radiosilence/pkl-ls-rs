@@ -21,15 +21,16 @@ use super::{
 
 type Parsed<T = ()> = Result<T, SyntaxError>;
 
-/// How deeply expressions, types and object bodies may nest, and with them the levels of the tree.
+/// How deeply expressions, types and object bodies may nest, which is what parsing recurses over.
 ///
-/// Formatting recurses too, and an unoptimised build has to fit in the 2 MiB stack that a thread
-/// gets by default.
+/// An unoptimised build runs out of the 2 MiB of stack a thread gets by default at 276 levels of
+/// the kind that takes the most.
 const MAX_NESTING: usize = 200;
-/// How many levels the tree may have. One level of nesting in source is up to six here.
+/// How many levels the tree may have, which is what laying it out recurses over: as above, that
+/// runs out at 788. An object in an object is three levels.
 const MAX_DEPTH: usize = 600;
 
-pub const TOO_DEEP: &str = "Code is nested too deeply, or contains too many chained operations.";
+const TOO_DEEP: &str = "Code is nested too deeply, or contains too many chained operations.";
 
 pub fn parse(source: &str) -> Result<Tree, SyntaxError> {
     let tokens = tokenize(source)?;
