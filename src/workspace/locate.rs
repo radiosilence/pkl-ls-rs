@@ -1,9 +1,12 @@
 //! From the URI in an import to the module it names.
 
+use percent_encoding::utf8_percent_encode;
+
 use super::{
     Dependency, File, Matches, PackageUri, Place, Project, Reader, Uri, Workspace,
-    place::{is_elsewhere, relative},
+    place::{PATH, is_elsewhere, relative},
     split_scheme,
+    uri::decode,
 };
 
 impl Workspace {
@@ -97,14 +100,14 @@ impl Workspace {
             .or_else(|| self.relative_uri(&from.place, to))
             .or_else(|| {
                 let path = self.path_on_modulepath(to)?;
-                Some(format!("modulepath:/{path}"))
+                Some(format!("modulepath:/{}", utf8_percent_encode(&path, PATH)))
             })
             .or_else(|| {
                 let Place::Archive { entry, .. } = to else {
                     return None;
                 };
                 let package = &self.package_of(to)?.package_uri;
-                Some(format!("{package}#/{entry}"))
+                Some(format!("{package}#/{}", utf8_percent_encode(entry, PATH)))
             })
             .unwrap_or_else(|| to.uri())
     }
@@ -166,24 +169,25 @@ impl Workspace {
                 _ => None,
             };
         };
+        // A pattern in a whole URI is encoded as the rest of it is.
         match scheme {
             "file" if matches!(from.place, Place::Disk(_)) => {
-                let path = rest.trim_start_matches("//");
+                let path = decode(rest.trim_start_matches("//"));
                 Some(self.glob(&Place::disk("/".as_ref()), path.strip_prefix('/')?))
             }
             "package" => {
                 let (package, path) = uri.split_once('#')?;
                 let root = self.package_root(&PackageUri::parse(package)?)?;
-                Some(self.glob(&root, path.strip_prefix('/')?))
+                Some(self.glob(&root, decode(path).strip_prefix('/')?))
             }
             "modulepath" => {
-                let path = rest.strip_prefix('/')?;
+                let path = decode(rest.strip_prefix('/')?);
                 let mut matches = Matches::default();
                 for root in self
                     .modulepath(self.project_of(&from.place).or(project))
                     .iter()
                 {
-                    let found = self.glob(root, path);
+                    let found = self.glob(root, &path);
                     matches.exceeded |= found.exceeded;
                     matches.places.extend(found.places);
                 }

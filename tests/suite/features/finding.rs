@@ -79,6 +79,30 @@ fn an_archive_of_a_project_has_the_module_path_of_that_project() {
     assert!(matches!(bar, Some(Place::Archive { entry, .. }) if entry == "Bar.pkl"));
 }
 
+#[test]
+fn a_whole_uri_is_encoded_whether_or_not_it_is_a_pattern() {
+    let mut editor = Editor::empty();
+    editor.set_modulepath(&["lib"]);
+    let target = editor.write("lib/my birds/a b.pkl", "");
+    editor.write("main.pkl", "");
+    let main = editor.request().file;
+    let target = Place::disk(&target);
+    let uri = editor.workspace.uri_between(main, &target);
+    assert_eq!(uri, "modulepath:/my%20birds/a%20b.pkl");
+    assert_eq!(
+        editor.workspace.locate(&uri, main, None),
+        Some(target.clone())
+    );
+    let folder = Url::from_directory_path(editor.folder()).unwrap();
+    for pattern in [
+        "modulepath:/my%20birds/*.pkl".to_owned(),
+        format!("{folder}lib/my%20birds/*.pkl"),
+    ] {
+        let matches = editor.workspace.locate_all(&pattern, main, None).unwrap();
+        assert_eq!(matches.places, [target.clone()], "{pattern}");
+    }
+}
+
 /// What is no regular file may never end, or never begin.
 #[cfg(unix)]
 #[test]
