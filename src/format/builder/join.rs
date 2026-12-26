@@ -81,6 +81,9 @@ impl<'s> Builder<'s, '_> {
                 Break::Space
             });
         }
+        if self.would_fuse(previous, next) {
+            return Some(Break::Space);
+        }
         match (previous.kind, next.kind) {
             (K::DocComment, _) => Some(Break::ForcedLine),
             (K::Annotation, _) => Some(self.soft_forced_line()),
@@ -105,6 +108,19 @@ impl<'s> Builder<'s, '_> {
             | (_, K::ObjectBody) => Some(Break::Space),
             (_, K::DocComment) => Some(Break::BlankLine),
             _ => None,
+        }
+    }
+
+    /// Whether the last token of `previous` and the first of `next` would be read as another one
+    /// with nothing between them: `!!`, `??` or `?.`.
+    pub(super) fn would_fuse(&self, previous: &Node, next: &Node) -> bool {
+        match self.tree.last_leaf(previous).kind {
+            K::Token(T::Not) => self.tree.leading(next).any(|node| node.is(T::Not)),
+            K::Token(T::Question) => matches!(
+                next.kind,
+                K::Token(T::Question) | K::Operator(T::Dot | T::QuestionDot)
+            ),
+            _ => false,
         }
     }
 

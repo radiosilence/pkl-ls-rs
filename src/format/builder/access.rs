@@ -87,6 +87,8 @@ impl<'s> Builder<'s, '_> {
             let mut docs = indent_after_first_line(self.join_by(head, before_first_call), true);
             let between = if self.ends_in_line_comment(last) {
                 self.separator(last, &tail[0], Break::ForcedLine)
+            } else if self.would_fuse(last, &tail[0]) {
+                Break::Space
             } else {
                 self.line()
             };

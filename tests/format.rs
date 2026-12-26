@@ -207,6 +207,35 @@ fn a_comment_never_swallows_the_code_after_it() {
 }
 
 #[test]
+fn tokens_that_would_be_read_as_one_stay_apart() {
+    for (source, expected) in [
+        ("a = ! !b", "a = ! !b\n"),
+        ("a: Int? ?", "a: Int? ?\n"),
+        (
+            "y = x is Foo?\n  .implies(z)",
+            "y = x is Foo? .implies(z)\n",
+        ),
+        (
+            "y = x as Foo?\n  .bar.map((it) -> it).filter((it) -> it)",
+            "y =\n  x as Foo? .bar\n    .map((it) -> it)\n    .filter((it) -> it)\n",
+        ),
+    ] {
+        let formatted = latest(source);
+        assert_eq!(formatted.as_deref(), Ok(expected), "{source}");
+        assert_eq!(latest(expected).as_deref(), Ok(expected), "{source}");
+    }
+}
+
+#[test]
+fn a_comparison_never_becomes_type_arguments() {
+    for source in ["x = foo(a < b, c >\n  (d))", "x = a\n  < b > (c)"] {
+        let error = message(source);
+        assert!(error.starts_with("Formatting would turn"), "{error}");
+    }
+    assert_eq!(latest("x = a < b").as_deref(), Ok("x = a < b\n"));
+}
+
+#[test]
 fn a_comment_before_the_first_parameter_is_where_pkl_puts_it() {
     let name = "a".repeat(90);
     for (source, expected) in [
