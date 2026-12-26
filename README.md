@@ -1,0 +1,209 @@
+# pkl-ls-rs
+
+A language server for [Pkl](https://pkl-lang.org): diagnostics, completion, navigation, renaming and formatting. It is a port of Apple's [pkl-lsp](https://github.com/apple/pkl-lsp) to Rust, takes the same settings, and does more with what it knows about a module.
+
+## Why use it
+
+- **You can change a module without breaking it.** Rename a property, class or import wherever it is used, or move a file and have the imports that lead to it follow. A name that would clash is refused.
+- **It answers questions pkl-lsp does not.** Where something is used, what a class is extended by, what a method takes while you type the call, and what a property is when the type is not written down.
+- **It keeps up with you.** On a module of 1,100 lines, problems are known 3 ms after an edit, against 42 ms.
+- **It is one small binary.** pkl-lsp needs Java. This starts in 6 ms rather than 245, and has 25 MB in use with 200 modules open rather than 3.3 GB.
+
+[Speed](#speed) and [Capabilities](#capabilities) compare the two in full, and [Differences](#differences) lists where they do not give the same answer.
+
+## Quick start
+
+```sh
+brew install radiosilence/tap/pkl-ls-rs
+# or
+mise use -g github:radiosilence/pkl-ls-rs
+# or
+cargo install --locked pkl-ls-rs
+```
+
+Then have your editor run `pkl-ls-rs`, without arguments. In Zed, install the [Pkl extension](https://github.com/Moshyfawn/pkl-zed) and put this in the settings:
+
+```json
+{
+  "lsp": {
+    "pkl": {
+      "binary": { "path": "pkl-ls-rs" }
+    }
+  },
+  "languages": {
+    "Pkl": {
+      "inlay_hints": { "enabled": true },
+      "semantic_tokens": "combined"
+    }
+  }
+}
+```
+
+[Editors](#editors) has the rest.
+
+Projects with dependencies also need [`pkl`](https://pkl-lang.org/main/current/pkl-cli/index.html#installation) on the `PATH`, which says what the dependencies are and downloads them. The server asks before it runs it. Everything else works without.
+
+## What it does
+
+Everything pkl-lsp does, and:
+
+- **References**, across the workspace, and highlights of the same thing in a module. They follow what a name means, so two properties with the same name in two classes are two things.
+- **Renaming**, with the same care. Names that are not plain identifiers are put in backticks, and an import without `as` is given one.
+- **Moving files.** When the editor renames a module or its folder, imports of it are changed, and so are those in it.
+- **Completion that fits.** Types where a type goes, only classes that can be extended after `extends`, the values of a union of strings, the keys a mapping can have, and keywords only where they are allowed.
+- **Signature help and inlay hints**: parameters while a call is typed, and the types that are not written down.
+- **Hierarchies** of calls and of types, and going to the type or the implementations of something.
+- **Outline, workspace symbols, folding, growing the selection by syntax, and links** in imports.
+- **Colours by meaning**, which tell classes, properties, methods and parameters apart and mark what is deprecated.
+- **More fixes**, among them implementing the abstract members of a class, and removing a cast, a `!!` or a `??` that does nothing.
+- **Formatting a selection.** Formatting changes only the lines that need it, so folds and the caret stay where they are.
+
+Files that are ignored by git are left out when the workspace is searched.
+
+## Speed
+
+Medians on an M1 Pro against pkl-lsp 0.10.0, on Apple's [pkl-pantry](https://github.com/apple/pkl-pantry). The requests are for a module of 1,100 lines.
+
+| | pkl-lsp | pkl-ls-rs |
+| --- | ---: | ---: |
+| Start | 245 ms | 5.8 ms |
+| Start, open a module and know its problems | 978 ms | 18 ms |
+| From an edit to the problems | 42 ms | 2.6 ms |
+| Formatting | 1.5 ms | 0.8 ms |
+| Completion | 2.6 ms | 1.7 ms |
+| Hover, definition | 0.1 ms | 0.1 ms |
+| Memory, one module open | 262 MB | 13 MB |
+| Memory, 200 modules open | 3,290 MB | 25 MB |
+
+[BENCHMARKS.md](BENCHMARKS.md) has the ranges and how they were measured.
+
+## Capabilities
+
+As each server lists them when it starts.
+
+| | pkl-lsp | pkl-ls-rs |
+| --- | :-: | :-: |
+| Diagnostics and quick fixes | ✓ | ✓ |
+| Completion, hover, definition | ✓ | ✓ |
+| Formatting | ✓ | ✓ |
+| Projects, packages, external readers | ✓ | ✓ |
+| Several workspace folders | ✓ | ✓ |
+| Semantic tokens | names of properties | ✓ |
+| Changes sent in part rather than as the whole file | | ✓ |
+| References, highlights, rename | | ✓ |
+| Declaration, type definition, implementation | | ✓ |
+| Outline, workspace symbols | | ✓ |
+| Signature help, inlay hints | | ✓ |
+| Call hierarchy, type hierarchy | | ✓ |
+| Document links | | ✓ |
+| Folding, selection ranges | | ✓ |
+| Formatting a selection | | ✓ |
+| Updating imports when a file moves | | ✓ |
+| Columns in UTF-8 | | ✓ |
+
+## Editors
+
+### Zed
+
+The settings in [Quick start](#quick-start) have the existing Pkl extension start this server, so it needs no extension of its own. Zed does not pass `settings` on to the server of an extension; put them under `initialization_options`, and restart the server after changing them:
+
+```json
+"lsp": {
+  "pkl": {
+    "binary": { "path": "pkl-ls-rs" },
+    "initialization_options": { "pkl": { "modulepath": ["lib"] } }
+  }
+}
+```
+
+### Pkl in Markdown and other files
+
+[kakehashi](https://github.com/atusy/kakehashi) gives language servers the code blocks in other files. Run `kakehashi language install pkl`, then add this to `~/.config/kakehashi/kakehashi.toml`:
+
+```toml
+[languageServers.pkl]
+cmd = ["pkl-ls-rs"]
+languages = ["pkl"]
+```
+
+In Zed, [zed-kakehashi](https://github.com/radiosilence/zed-kakehashi) runs it, with the same settings under `lsp.kakehashi.initialization_options.languageServers`:
+
+```json
+"pkl": { "cmd": ["pkl-ls-rs"], "languages": ["pkl"] }
+```
+
+### Neovim
+
+With [pkl-neovim](https://github.com/apple/pkl-neovim):
+
+```lua
+vim.g.pkl_neovim = { start_command = { "pkl-ls-rs" } }
+```
+
+Without it, from Neovim 0.11 on:
+
+```lua
+vim.lsp.config("pkl", {
+  cmd = { "pkl-ls-rs" },
+  filetypes = { "pkl" },
+  root_markers = { "PklProject", ".git" },
+})
+vim.lsp.enable("pkl")
+```
+
+### Helix
+
+```toml
+[language-server.pkl-ls-rs]
+command = "pkl-ls-rs"
+
+[[language]]
+name = "pkl"
+language-servers = ["pkl-ls-rs"]
+```
+
+### VS Code
+
+Apple's extension only starts a server that is a Java program, so it cannot run this one.
+
+## Settings
+
+| Setting | |
+| --- | --- |
+| `pkl.cli.path` | The `pkl` command, if it is not the one on the `PATH` |
+| `pkl.formatter.grammarVersion` | `"2"`, the default, writes trailing commas, which Pkl reads from 0.30 on. `"1"` does not |
+| `pkl.modulepath` | Directories and archives in which `modulepath:` imports are looked up |
+| `pkl.projects.excludedDirectories` | Patterns for directories to leave out when looking for projects |
+| `pkl.externalModuleReaders` | External readers by scheme, each with an `executable` and `arguments` |
+
+They are read through `workspace/configuration`, or from the `initializationOptions` for an editor that does not answer that.
+
+`// noinspection TypeMismatch` on the line above turns a kind of problem off there. The kinds are `UnresolvedElement`, `TypeMismatch`, `UnsupportedFeature` and `ExternalReaderError`, and a quick fix writes the comment.
+
+The commands `pkl.syncProjects` and `pkl.downloadPackage` are offered to editors whose Pkl extension does not have them.
+
+### What it runs
+
+`pkl` evaluates a project only after you agree to sync it. External readers are started for the schemes that your settings or a synced project declare. What `pkl` said about a project is kept in your own cache folder, so a repository cannot bring a reader that runs when it is opened. Modules imported from `https:` are fetched when something needs them.
+
+## Differences
+
+These are deliberate, and each is noted beside the test it departs from.
+
+**Fewer false reports.** pkl-lsp says that a condition is always true or false where its types suggest it; this server only where it cannot be otherwise. It does not repeat a mismatch for what is inside, does not report as missing what is still being downloaded, and does not take brackets in the prose of a doc comment for links.
+
+**Types.** Arithmetic goes by the class of its operands, so `Int + Float` is a `Float` and durations and data sizes keep their type. A member of a union has the types of all its alternatives. The variables of a `for` generator are not in scope in what it iterates over. Constraints are followed further.
+
+**Projects.** Syncing is offered once for a project rather than for every file. A project that cannot be evaluated does not stop the others, and projects in directories ignored by git are left alone.
+
+**Formatting.** The output is that of `pkl format` but where that would lose something: comments never swallow the code after them, and tokens that would be read as another are kept apart. Imports are sorted the same way whatever their order was. Formatting twice can still change a comment in an unusual place once more, as it can with `pkl format`.
+
+**Limits.** What is read from a `Dynamic` cannot be followed back to its definition, so references do not find it.
+
+## Tests
+
+pkl-lsp's own tests were ported first, and Pkl's and pkl-lsp's snippet files are run unchanged. `mise run check` runs everything. `tests/pantry.py` compares the problems that both servers find in pkl-pantry.
+
+## Licence
+
+[MIT](LICENSE), with parts from Apple's Pkl projects under Apache-2.0; see [NOTICE](NOTICE).

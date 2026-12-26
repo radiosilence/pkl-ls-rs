@@ -1,0 +1,6 @@
+ abstract module MyMod
+ 
+ abstract function foo() = 1
+                         ^^^
+| Error: Abstract method cannot have a body
+ 

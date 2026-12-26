@@ -1,0 +1,17 @@
+pkl-ls-rs
+Copyright (c) 2026 james cleveland
+
+pkl-ls-rs is a port to Rust of pkl-lsp (https://github.com/apple/pkl-lsp) and
+of the formatter of Pkl (https://github.com/apple/pkl), and its tests are
+ports of theirs. Both are
+
+    Copyright © 2024-2026 Apple Inc. and the Pkl project authors
+
+and licensed under the Apache License, Version 2.0, a copy of which is in
+stdlib/LICENSE. The ported code has been changed throughout.
+
+Two directories hold files of theirs unchanged, each with its licence:
+
+  grammar/  the parser generated from tree-sitter-pkl 0.22.0
+            (https://github.com/apple/tree-sitter-pkl)
+  stdlib/   the standard library of Pkl 0.33.0
