@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{Server, outbox::Question};
-use crate::{format::GrammarVersion, readers, sync::on_path, workspace::Settings};
+use crate::{format::GrammarVersion, sync::on_path, workspace::Settings};
 
 pub(super) const CLI_PATH: &str = "pkl.cli.path";
 const GRAMMAR_VERSION: &str = "pkl.formatter.grammarVersion";
@@ -79,7 +79,7 @@ impl Server {
                 .collect(),
             excluded_directories: read(EXCLUDED, &value).unwrap_or_default(),
             readers: read(READERS, &value).unwrap_or_default(),
-            known_readers: readers::installed(folders),
+            known_readers: self.installed_readers(),
         };
         tracing::debug!(?settings, "took the settings");
         self.has_settings = true;

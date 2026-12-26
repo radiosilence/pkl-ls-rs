@@ -9,7 +9,7 @@ use std::{
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
-    readers::{ReaderError, Readers},
+    readers::{Late, ReaderError, Readers, Reading},
     sync::{Cli, CliError, Synced, sync},
     workspace::{
         Delivery, Found, PackageUri, Place, Project, ReaderCommand, Uri, Want, discover, read_text,
@@ -26,6 +26,10 @@ const WORKERS: usize = 8;
 pub enum Event {
     /// Something that was wanted, or `None` if the reader that has it was stopped.
     Fetched(Option<Delivery>, Origin),
+    /// A reader needs long for a module.
+    Late(Place, Late, Origin),
+    /// That module, or the news that it cannot be had.
+    Arrived(Delivery, Origin),
     Downloaded(PackageUri, Result<(), CliError>),
     Synced(Synced),
 }
@@ -82,8 +86,10 @@ impl Jobs {
             let Some(command) = command else {
                 return Event::Fetched(Some(fetch_from_web(want)), Origin::Web);
             };
-            let delivery = readers.upgrade().map(|it| ask_reader(&it, &command, want));
-            Event::Fetched(delivery, origin)
+            match readers.upgrade() {
+                Some(readers) => ask_reader(&readers, &command, want, origin),
+                None => Event::Fetched(None, origin),
+            }
         });
         if self.fetches.send(fetch).is_ok() && self.workers < WORKERS {
             self.workers += 1;
@@ -96,6 +102,13 @@ impl Jobs {
                 }
             });
         }
+    }
+
+    /// Waits for a module that a reader needs long for.
+    pub fn finish(&self, place: Place, late: Late, origin: Origin) {
+        self.start("late module", move || {
+            Event::Arrived(read(place, late.finish()), origin)
+        });
     }
 
     /// Stops all external readers. Those needed from here on are started anew.
@@ -159,19 +172,21 @@ fn fetch_from_web(want: Want) -> Delivery {
     }
 }
 
-fn ask_reader(readers: &Readers, command: &ReaderCommand, want: Want) -> Delivery {
-    let warn = |uri: &Uri, error: &ReaderError| tracing::warn!(%uri, "a reader failed: {error}");
-    match want {
+/// Gets something from a reader, or says which module it needs long for.
+fn ask_reader(readers: &Readers, command: &ReaderCommand, want: Want, origin: Origin) -> Event {
+    let delivery = match want {
         Want::Module(Place::External { uri, project }) => {
-            let text = readers
-                .read(command, &uri.scheme, &uri.to_string())
-                .inspect_err(|error| warn(&uri, error));
-            Delivery::Module(Place::External { uri, project }, text.ok())
+            let reading = readers.read(command, &uri.scheme, &uri.to_string());
+            let place = Place::External { uri, project };
+            match reading {
+                Reading::Done(text) => read(place, text),
+                Reading::Late(late) => return Event::Late(place, late, origin),
+            }
         }
         Want::Listing(Place::External { uri, project }) => {
             let elements = readers
                 .list(command, &uri.scheme, &uri.to_string())
-                .inspect_err(|error| warn(&uri, error));
+                .inspect_err(|error| tracing::warn!(%uri, "a reader failed: {error}"));
             let directory = Place::External { uri, project };
             Delivery::Listing(directory, elements.unwrap_or_default())
         }
@@ -180,7 +195,14 @@ fn ask_reader(readers: &Readers, command: &ReaderCommand, want: Want) -> Deliver
             Delivery::Reader(reader, spec.map_err(|error| error.to_string()))
         }
         want => fetch_from_web(want),
-    }
+    };
+    Event::Fetched(Some(delivery), origin)
+}
+
+/// What a reader said of a module.
+fn read(place: Place, text: Result<String, ReaderError>) -> Delivery {
+    let text = text.inspect_err(|error| tracing::warn!(?place, "a reader failed: {error}"));
+    Delivery::Module(place, text.ok())
 }
 
 /// Gets a module, following redirects only to where it is as safe from changes on the way.

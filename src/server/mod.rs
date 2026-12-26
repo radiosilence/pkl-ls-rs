@@ -299,14 +299,32 @@ impl Server {
                     self.check_reader(&delivery);
                     self.workspace.deliver(delivery);
                 }
-                self.fetching -= 1;
-                if self.fetching == 0 {
+                self.finish_fetch();
+            }
+            Event::Late(place, late, origin) => {
+                if self.jobs.is_current(origin) {
+                    self.workspace.postpone(place.clone());
+                }
+                self.jobs.finish(place, late, origin);
+                self.finish_fetch();
+            }
+            Event::Arrived(delivery, origin) => {
+                if self.jobs.is_current(origin) {
+                    self.workspace.deliver(delivery);
                     self.change_everything();
-                    self.answer_waiting();
                 }
             }
             Event::Downloaded(package, result) => self.finish_download(&package, result),
             Event::Synced(synced) => self.finish_sync(synced),
+        }
+    }
+
+    /// Goes on with what waited for modules once all of them are here.
+    fn finish_fetch(&mut self) {
+        self.fetching -= 1;
+        if self.fetching == 0 {
+            self.change_everything();
+            self.answer_waiting();
         }
     }
 
@@ -357,11 +375,9 @@ impl Server {
         for folder in folders.iter().filter(|folder| !known.contains(*folder)) {
             projects.extend(crate::sync::load(folder));
         }
-        let mut settings = self.workspace.settings().clone();
-        settings.known_readers = crate::readers::installed(&folders);
-        self.workspace.set_settings(settings);
         self.workspace.set_folders(folders);
         self.workspace.set_projects(projects);
+        self.find_readers();
         self.forget_readers();
         self.found = None;
         self.change_everything();
