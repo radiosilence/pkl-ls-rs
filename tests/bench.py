@@ -11,6 +11,7 @@ import os
 import pathlib
 import queue
 import shlex
+import shutil
 import statistics
 import subprocess
 import sys
@@ -26,6 +27,8 @@ SERVERS = {
 }
 # 1,100 lines, which is about as long as a module written by hand gets.
 MODULE = PANTRY / "packages/com.github.actions/Workflow.pkl"
+# pkl-lsp only syncs projects with a `pkl` that it is told of.
+SETTINGS = {"pkl.cli.path": shutil.which("pkl")}
 STARTS = 10
 # A virtual machine compiles what runs often, so most is only measured after a while.
 WARM_UP, REPEATS = 300, 100
@@ -82,7 +85,8 @@ class Server:
                 self.problems.put((at, params))
             elif method and "id" in message:
                 items = (message.get("params") or {}).get("items", [])
-                self.send({"id": message["id"], "result": [None] * len(items)})
+                settings = [SETTINGS.get(item.get("section")) for item in items]
+                self.send({"id": message["id"], "result": settings})
             elif "id" in message:
                 self.answers.put(message)
 
