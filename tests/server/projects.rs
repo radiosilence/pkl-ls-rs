@@ -323,6 +323,27 @@ fn every_project_has_its_own_dependencies() {
 }
 
 #[test]
+fn a_pattern_finds_the_modules_of_a_dependency() {
+    let mut client = setup().start();
+    client.request("pkl/syncProjects", Value::Null);
+    let main = client.open("main.pkl", "import* \"@birds/*.pkl\" as birds\n");
+    assert!(target(&mut client, &main, 0, 12).ends_with("/Bird.pkl"));
+}
+
+#[test]
+fn a_project_adds_to_the_module_path_that_is_set() {
+    let mut setup = setup();
+    setup.settings = json!({ "pkl.modulepath": ["set"] });
+    setup.write("set/own.pkl", "");
+    let mut client = setup.start();
+    client.request("pkl/syncProjects", Value::Null);
+    let text = "import \"modulepath:/own.pkl\"\nimport \"modulepath:/shared.pkl\"\n";
+    let main = client.open("main.pkl", text);
+    assert!(target(&mut client, &main, 0, 12).ends_with("/set/own.pkl"));
+    assert!(target(&mut client, &main, 1, 12).ends_with("/lib/shared.pkl"));
+}
+
+#[test]
 fn a_package_is_downloaded_to_go_on_with() {
     let mut client = setup().start();
     let uri = "package://example.com/birds@1.2.0";
