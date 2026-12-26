@@ -154,7 +154,14 @@ impl<'a> Analysis<'a> {
             Kind::ParenthesizedExpr => of(expr.expr()?)?,
             Kind::TypeTestExpr => {
                 let ty = self.value_type(&of(expr.expr()?)?);
-                Value::Bool(self.is_subtype(&ty, &self.written_type(expr.type_child())))
+                let tested = self.written_type(expr.type_child());
+                if self.is_always(&ty, &tested) {
+                    Value::Bool(true)
+                } else if self.is_subtype(&ty, &tested) {
+                    return None;
+                } else {
+                    Value::Bool(false)
+                }
             }
             Kind::IfExpr => {
                 let mut parts = expr.exprs();

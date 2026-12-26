@@ -87,7 +87,10 @@ impl<'a> Analysis<'a> {
             match extends.kind() {
                 Kind::ModuleType => Some(owner.module()),
                 Kind::DeclaredType => {
-                    let parent = self.type_definition(extends)?;
+                    let mut parent = self.type_definition(extends)?;
+                    while parent.is(Kind::TypeAlias) && !self.is_recursive(parent) {
+                        parent = self.type_definition(parent.declared_type()?)?;
+                    }
                     matches!(parent.kind(), Kind::Class | Kind::Module).then_some(parent)
                 }
                 _ => None,
@@ -97,14 +100,18 @@ impl<'a> Analysis<'a> {
 
     /// A class or module and all it inherits from, nearest first.
     ///
-    /// The class of the topmost module extends `Module`.
+    /// The class of the topmost module extends `Module`, and any other that is written is `Typed`.
     pub fn with_ancestors(&self, owner: Node<'a>) -> Vec<Node<'a>> {
         let mut ancestors = vec![owner];
         loop {
             let last = ancestors[ancestors.len() - 1];
-            let parent = self
-                .parent(last)
-                .or_else(|| last.is(Kind::Module).then_some(self.base.module_class));
+            let parent = self.parent(last).or_else(|| {
+                if last.is(Kind::Module) {
+                    Some(self.base.module_class)
+                } else {
+                    last.superclass_type().map(|_| self.base.typed)
+                }
+            });
             match parent {
                 Some(parent) if !ancestors.contains(&parent) => ancestors.push(parent),
                 _ => return ancestors,
@@ -115,6 +122,17 @@ impl<'a> Analysis<'a> {
     /// Whether a class is another, or inherits from it.
     pub fn is_subclass(&self, class: Node<'a>, other: Node<'a>) -> bool {
         class == other || self.with_ancestors(class).contains(&other)
+    }
+
+    /// Whether a class or module inherits from something that was not found, or not yet.
+    pub fn inherits_unknown(&self, definition: Node<'a>) -> bool {
+        let names_parent = |it: Node<'a>| match it.kind() {
+            Kind::Module => it.extends_or_amends().is_some(),
+            _ => it.superclass_type().is_some(),
+        };
+        self.with_ancestors(definition)
+            .into_iter()
+            .any(|it| self.parent(it).is_none() && names_parent(it))
     }
 
     /// Whether a class inherits from a module's class.
@@ -153,7 +171,7 @@ impl<'a> Analysis<'a> {
             property.is_fixed_or_const()
                 && property.value().is_none()
                 && property.object_body().is_none()
-                && !self.has_default(&self.written_type(property.declared_type()))
+                && !self.has_default(property.declared_type())
         });
         let is_defined = |member: &Node<'a>| {
             definition.members().any(|own| {

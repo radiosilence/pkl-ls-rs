@@ -82,6 +82,16 @@ impl<'a> Query<'_, 'a> {
         self.result
     }
 
+    /// What a value of type `ty` is known to be, once every fact about it was taken in.
+    pub fn narrow(self, ty: &Type<'a>) -> Type<'a> {
+        match &self.result {
+            Some(tested) if !tested.is_unknown() && !self.analysis.is_always(ty, tested) => {
+                tested.clone()
+            }
+            _ => self.narrowed(ty.clone()),
+        }
+    }
+
     /// Takes in one thing found on the way out from where the name is.
     pub fn step(&mut self, step: Step<'_, 'a>) -> ControlFlow<()> {
         let ty = match step {
@@ -137,25 +147,36 @@ impl<'a> Query<'_, 'a> {
     }
 
     fn without_excluded(&self, ty: &Type<'a>) -> Type<'a> {
-        let TypeKind::Union(sides) = &ty.kind else {
-            return ty.clone();
+        let sides = match &ty.kind {
+            _ if self.excluded.is_empty() => return ty.clone(),
+            TypeKind::Alias(..) => {
+                return self
+                    .analysis
+                    .keep_alias(ty, |aliased| self.without_excluded(aliased));
+            }
+            TypeKind::Union(sides) => sides,
+            _ => return ty.clone(),
         };
-        if self.excluded.is_empty() {
-            return ty.clone();
-        }
         let is_excluded = |side: &Type<'a>| {
             self.excluded
                 .iter()
-                .any(|it| self.analysis.is_subtype(side, it))
+                .any(|it| self.analysis.is_always(side, it))
         };
         match (is_excluded(&sides.0), is_excluded(&sides.1)) {
             (true, true) => Type::NOTHING,
             (true, false) => self.without_excluded(&sides.1),
             (false, true) => self.without_excluded(&sides.0),
-            (false, false) => self.analysis.union(
-                self.without_excluded(&sides.0),
-                self.without_excluded(&sides.1),
-            ),
+            (false, false) => {
+                let narrowed = (
+                    self.without_excluded(&sides.0),
+                    self.without_excluded(&sides.1),
+                );
+                if narrowed == **sides {
+                    ty.clone()
+                } else {
+                    self.analysis.union(narrowed.0, narrowed.1)
+                }
+            }
         }
     }
 

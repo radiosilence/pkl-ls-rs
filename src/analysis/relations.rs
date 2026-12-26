@@ -3,22 +3,45 @@
 use super::{Analysis, Type, TypeKind, definitions::Substitution};
 use crate::syntax::{Kind, Node};
 
-/// How many type aliases are looked through before an alias is taken to have no end, as
-/// `typealias Tree = Listing<Tree>` has none.
+/// How many type aliases are looked through, one in another, before a question is given up.
 const MAX_DEPTH: u32 = 24;
+
+/// What to make of what a type leaves open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Doubt {
+    /// What is not known fits, and so do conditions.
+    Fits,
+    /// Like `Fits`, but a class with a constraint only includes itself.
+    ConstraintsDiffer,
+    /// What is not known may not fit.
+    Fails,
+}
 
 impl<'a> Analysis<'a> {
     /// Whether every value of `a` is one of `b`, constraints aside.
     pub fn is_subtype(&self, a: &Type<'a>, b: &Type<'a>) -> bool {
-        self.is_subtype_with(a, b, false)
+        self.is_subtype_with(a, b, Doubt::Fits)
     }
 
-    /// With `strict`, a class with a constraint only includes itself.
-    fn is_subtype_with(&self, a: &Type<'a>, b: &Type<'a>, strict: bool) -> bool {
-        let is = |a: &Type<'a>, b: &Type<'a>| self.is_subtype_with(a, b, strict);
+    /// Whether `is b` holds for every value of `a`, which a condition or a type argument that is
+    /// not known leaves open.
+    pub fn is_always(&self, a: &Type<'a>, b: &Type<'a>) -> bool {
+        !b.is_unknown() && !self.is_constrained(b) && self.is_subtype_with(a, b, Doubt::Fails)
+    }
+
+    fn is_subtype_with(&self, a: &Type<'a>, b: &Type<'a>, doubt: Doubt) -> bool {
+        let is = |a: &Type<'a>, b: &Type<'a>| self.is_subtype_with(a, b, doubt);
         match (&a.kind, &b.kind) {
+            (TypeKind::Unknown, _) if doubt == Doubt::Fails && !b.is_unknown() => {
+                self.unaliased(b).is(self.base.any)
+            }
             (TypeKind::Unknown | TypeKind::Nothing, _) | (_, TypeKind::Unknown) => true,
-            _ if strict && b.constraint.is_some() && a.constraint != b.constraint => false,
+            _ if doubt == Doubt::ConstraintsDiffer
+                && b.constraint.is_some()
+                && a.constraint != b.constraint =>
+            {
+                false
+            }
             (TypeKind::Alias(..), TypeKind::Alias(..)) if a.kind == b.kind => true,
             (TypeKind::Alias(..), _) => self.through_alias(a, true, |a| is(a, b)),
             (TypeKind::Union(sides), _) => is(&sides.0, b) && is(&sides.1, b),
@@ -31,9 +54,9 @@ impl<'a> Analysis<'a> {
             (_, TypeKind::Alias(..)) => self.through_alias(b, true, |b| is(a, b)),
             (_, TypeKind::Union(sides)) => is(a, &sides.0) || is(a, &sides.1),
             (_, TypeKind::Class(class, _)) => match a.kind {
-                TypeKind::Class(own, _) => self.is_class_subtype((own, a), (*class, b)),
+                TypeKind::Class(own, _) => self.is_class_subtype((own, a), (*class, b), doubt),
                 TypeKind::Module(..) => {
-                    self.is_class_subtype((self.base.module_class, a), (*class, b))
+                    self.is_class_subtype((self.base.module_class, a), (*class, b), doubt)
                 }
                 TypeKind::Literal(_) => *class == self.base.string || *class == self.base.any,
                 _ => *class == self.base.any,
@@ -46,10 +69,16 @@ impl<'a> Analysis<'a> {
         &self,
         (class, a): (Node<'a>, &Type<'a>),
         (superclass, b): (Node<'a>, &Type<'a>),
+        doubt: Doubt,
     ) -> bool {
+        // A type argument may differ by its constraint alone.
+        let doubt = match doubt {
+            Doubt::ConstraintsDiffer => Doubt::Fits,
+            doubt => doubt,
+        };
         superclass == self.base.any
             || (self.is_subclass(class, superclass)
-                && self.compare_arguments((class, a), b, |a, b| self.is_subtype(a, b)))
+                && self.compare_arguments((class, a), b, |a, b| self.is_subtype_with(a, b, doubt)))
     }
 
     /// Compares type arguments as the variance of their parameters asks for.
@@ -60,7 +89,7 @@ impl<'a> Analysis<'a> {
         &self,
         (class, a): (Node<'a>, &Type<'a>),
         b: &Type<'a>,
-        covariant: impl Fn(&Type<'a>, &Type<'a>) -> bool,
+        fits: impl Fn(&Type<'a>, &Type<'a>) -> bool,
     ) -> bool {
         let parameters: Vec<_> = class.type_parameters().collect();
         let mut pairs = parameters
@@ -68,13 +97,7 @@ impl<'a> Analysis<'a> {
             .rev()
             .zip(a.arguments().iter().rev().zip(b.arguments().iter().rev()));
         pairs.all(|(parameter, (a, b))| {
-            if parameter.has(Kind::Out) {
-                covariant(a, b)
-            } else if parameter.has(Kind::In) {
-                self.is_subtype(b, a)
-            } else {
-                self.is_subtype(a, b) && self.is_subtype(b, a)
-            }
+            (parameter.has(Kind::In) || fits(a, b)) && (parameter.has(Kind::Out) || fits(b, a))
         })
     }
 
@@ -90,6 +113,7 @@ impl<'a> Analysis<'a> {
                 .any(|side| self.is_subtype(side, b) || self.overlaps(side, b)),
             (_, TypeKind::Alias(..)) => self.through_alias(b, true, |b| self.overlaps(a, b)),
             (_, TypeKind::Union(sides)) => self.overlaps(a, &sides.0) || self.overlaps(a, &sides.1),
+            _ if self.has_unknown_parent(a) || self.has_unknown_parent(b) => true,
             (TypeKind::Class(a_class, _), TypeKind::Class(b_class, _)) => {
                 if *a_class == self.base.any {
                     return true;
@@ -110,14 +134,24 @@ impl<'a> Analysis<'a> {
         }
     }
 
+    /// Whether this is a class or a module's class that may inherit from anything.
+    pub fn has_unknown_parent(&self, ty: &Type<'a>) -> bool {
+        match ty.kind {
+            TypeKind::Class(definition, _) | TypeKind::Module(definition, _) => {
+                self.inherits_unknown(definition)
+            }
+            _ => false,
+        }
+    }
+
     /// What `a|b` is. A side that the other includes is left out, except that
     /// `String|"foo"` keeps the string for completion to offer.
     pub fn union(&self, a: Type<'a>, b: Type<'a>) -> Type<'a> {
         if a.constraint.is_none() || b.constraint.is_none() {
             let is_string = |ty: &Type<'a>| self.unaliased(ty).is(self.base.string);
             let (is_in_b, is_in_a) = (
-                self.is_subtype_with(&a, &b, true),
-                self.is_subtype_with(&b, &a, true),
+                self.is_subtype_with(&a, &b, Doubt::ConstraintsDiffer),
+                self.is_subtype_with(&b, &a, Doubt::ConstraintsDiffer),
             );
             // `Map|Map<String, Int>` can have any key.
             if is_in_b && is_in_a && a.has_unknown() {
@@ -208,7 +242,10 @@ impl<'a> Analysis<'a> {
         ty.constraint.is_some()
             || ty.arguments().iter().any(is_constrained)
             || match &ty.kind {
-                TypeKind::Alias(..) => self.through_alias(ty, false, is_constrained),
+                TypeKind::Alias(alias, _) => self
+                    .caches
+                    .constrained_aliases
+                    .get_or(*alias, || self.through_alias(ty, false, is_constrained)),
                 TypeKind::Union(sides) => is_constrained(&sides.0) || is_constrained(&sides.1),
                 _ => false,
             }
@@ -254,9 +291,29 @@ impl<'a> Analysis<'a> {
 
     // Objects.
 
-    /// Whether a property of this type has a value without being given one.
-    pub fn has_default(&self, ty: &Type<'a>) -> bool {
-        self.is_nullable(ty) || self.has_own_default(ty)
+    /// Whether a property that is given a type has a value without being given one.
+    pub fn has_default(&self, written: Option<Node<'a>>) -> bool {
+        self.is_nullable(&self.written_type(written))
+            || self.has_own_default(
+                &self.written_type(written.and_then(|it| self.marked_default(it)).or(written)),
+            )
+    }
+
+    /// The alternative of a union that is marked with `*`, which types do not keep.
+    fn marked_default(&self, written: Node<'a>) -> Option<Node<'a>> {
+        match written.kind() {
+            Kind::DefaultUnionType => written.type_child(),
+            Kind::UnionType | Kind::ParenthesizedType | Kind::ConstrainedType => {
+                written.types().find_map(|part| self.marked_default(part))
+            }
+            Kind::DeclaredType => {
+                let alias = self
+                    .type_definition(written)
+                    .filter(|it| it.is(Kind::TypeAlias) && !self.is_recursive(*it))?;
+                self.marked_default(alias.declared_type()?)
+            }
+            _ => None,
+        }
     }
 
     fn has_own_default(&self, ty: &Type<'a>) -> bool {
@@ -354,7 +411,11 @@ impl<'a> Analysis<'a> {
     }
 
     /// Changes what an alias stands for, or keeps its name if there is no change.
-    fn keep_alias(&self, alias: &Type<'a>, change: impl FnOnce(&Type<'a>) -> Type<'a>) -> Type<'a> {
+    pub(super) fn keep_alias(
+        &self,
+        alias: &Type<'a>,
+        change: impl FnOnce(&Type<'a>) -> Type<'a>,
+    ) -> Type<'a> {
         self.through_alias(alias, Type::UNKNOWN, |aliased| {
             let changed = change(aliased);
             if changed == *aliased {
@@ -402,6 +463,19 @@ impl<'a> Analysis<'a> {
         }
     }
 
+    /// Whether a member that was not found may be there all the same: a dynamic object has any
+    /// property, and what comes from something that was not found is not known.
+    pub fn may_have_more(&self, ty: &Type<'a>, is_property: bool) -> bool {
+        let may_have_more = |ty: &Type<'a>| self.may_have_more(ty, is_property);
+        match &ty.kind {
+            TypeKind::Unknown => true,
+            TypeKind::Class(class, _) if *class == self.base.dynamic => is_property,
+            TypeKind::Alias(..) => self.through_alias(ty, true, may_have_more),
+            TypeKind::Union(sides) => may_have_more(&sides.0) || may_have_more(&sides.1),
+            _ => self.has_unknown_parent(ty),
+        }
+    }
+
     /// The definitions a type is made of.
     pub fn definitions(&self, ty: &Type<'a>) -> Vec<Node<'a>> {
         if ty.is_literals() {
@@ -419,108 +493,5 @@ impl<'a> Analysis<'a> {
             .into_iter()
             .filter_map(definition)
             .collect()
-    }
-
-    // What operators take.
-
-    /// What a `for` can go through.
-    pub fn iterable(&self) -> Type<'a> {
-        let base = &self.base;
-        self.caches
-            .iterable
-            .get_or_init(|| {
-                self.classes(&[
-                    base.collection,
-                    base.map,
-                    base.dynamic,
-                    base.listing,
-                    base.mapping,
-                    base.int_seq,
-                    base.bytes,
-                ])
-            })
-            .clone()
-    }
-
-    /// What can be added to something.
-    pub fn addable(&self) -> Type<'a> {
-        let base = &self.base;
-        self.caches
-            .addable
-            .get_or_init(|| {
-                self.classes(&[
-                    base.string,
-                    base.number,
-                    base.duration,
-                    base.data_size,
-                    base.collection,
-                    base.map,
-                    base.bytes,
-                ])
-            })
-            .clone()
-    }
-
-    /// What can be multiplied.
-    pub fn multipliable(&self) -> Type<'a> {
-        let base = &self.base;
-        self.caches
-            .multipliable
-            .get_or_init(|| self.classes(&[base.number, base.duration, base.data_size]))
-            .clone()
-    }
-
-    /// What `x[y]` takes for `x`.
-    pub fn subscriptable(&self) -> Type<'a> {
-        let base = &self.base;
-        self.caches
-            .subscriptable
-            .get_or_init(|| {
-                let mut classes = vec![
-                    base.string,
-                    base.collection,
-                    base.map,
-                    base.listing,
-                    base.mapping,
-                    base.dynamic,
-                    base.bytes,
-                ];
-                classes.extend(self.reference_class());
-                self.classes(&classes)
-            })
-            .clone()
-    }
-
-    /// What `...` takes in an object of some class.
-    pub fn spreadable(&self, object: &Type<'a>) -> Type<'a> {
-        let base = &self.base;
-        if object.is(base.listing) {
-            let element = object.argument(0);
-            let mut types = vec![
-                Type::generic(base.collection, vec![element.clone()]),
-                Type::generic(base.listing, vec![element.clone()]),
-                Type::class(base.dynamic),
-            ];
-            if self.is_subtype(&element, &Type::class(base.int)) {
-                types.extend([base.int_seq, base.bytes].map(Type::class));
-            }
-            self.union_of(types)
-        } else if object.is(base.mapping) {
-            let arguments = object.arguments().to_vec();
-            self.union_of([
-                Type::generic(base.map, arguments.clone()),
-                Type::generic(base.mapping, arguments),
-                Type::class(base.dynamic),
-            ])
-        } else if object.is(base.dynamic) {
-            self.iterable()
-        } else {
-            // The names of a typed object's properties are only known from a dynamic one.
-            Type::class(base.dynamic)
-        }
-    }
-
-    fn classes(&self, classes: &[Node<'a>]) -> Type<'a> {
-        self.union_of(classes.iter().map(|class| Type::class(*class)))
     }
 }

@@ -59,7 +59,7 @@ impl<'a> Analysis<'a> {
         visit: &mut dyn FnMut(&str, Node<'a>) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         // An object's methods can be nested, a class's cannot.
-        for owner in position.ancestors() {
+        for owner in position.upward() {
             if owner.kind().is_method() || owner.kind().is_type_def() {
                 for parameter in owner.type_parameters() {
                     visit(parameter.name().unwrap_or_default(), parameter)?;
@@ -99,36 +99,54 @@ impl<'a> Analysis<'a> {
         ControlFlow::Continue(())
     }
 
-    /// Whether following a type alias leads back to it.
-    pub fn is_recursive(&self, alias: Node<'a>) -> bool {
-        self.caches.recursive_aliases.get_or(alias, || {
-            let mut seen = Vec::new();
-            self.leads_back(alias, &mut seen)
-        })
+    /// Whether the name of an import is before the dot in `foo.Bar`, wherever that leads.
+    pub fn is_imported(&self, qualifier: Node<'a>) -> bool {
+        let name = unescape_identifier(qualifier.text());
+        self.import_named(qualifier.module(), name)
+            .is_some_and(|import| !import.node.is_glob())
     }
 
-    /// Looks where an alias leads outside of type arguments, which are only expanded when needed.
+    /// Whether a declared type names something, or may once a module that is missing is there.
+    pub fn may_name_type(&self, declared: Node<'a>) -> bool {
+        if self.type_definition(declared).is_some() {
+            return true;
+        }
+        match declared.type_qualifier() {
+            Some(qualifier) => self
+                .type_module(qualifier)
+                .is_none_or(|module| self.inherits_unknown(module)),
+            None => {
+                let name = declared.name().unwrap_or_default();
+                self.type_or_import(declared, name).is_some()
+                    || self.inherits_unknown(declared.module())
+            }
+        }
+    }
+
+    /// Whether following a type alias leads back to one it has led to, which Pkl refuses even in
+    /// type arguments.
+    pub fn is_recursive(&self, alias: Node<'a>) -> bool {
+        self.leads_back(alias, &mut Vec::new())
+    }
+
     fn leads_back(&self, alias: Node<'a>, path: &mut Vec<Node<'a>>) -> bool {
         if path.contains(&alias) {
             return true;
         }
-        path.push(alias);
-        let mut rest: Vec<_> = alias.declared_type().into_iter().collect();
-        while let Some(ty) = rest.pop() {
-            match ty.kind() {
-                Kind::DeclaredType => {
-                    let definition = self.type_definition(ty);
-                    if let Some(next) = definition.filter(|it| it.is(Kind::TypeAlias))
-                        && self.leads_back(next, path)
-                    {
-                        return true;
-                    }
-                }
-                Kind::FunctionType => {}
-                _ => rest.extend(ty.types()),
+        self.caches.recursive_aliases.get_or(alias, || {
+            path.push(alias);
+            let mut rest: Vec<_> = alias.declared_type().into_iter().collect();
+            let mut leads_back = false;
+            while let Some(ty) = rest.pop().filter(|_| !leads_back) {
+                leads_back = ty.is(Kind::DeclaredType)
+                    && self
+                        .type_definition(ty)
+                        .filter(|it| it.is(Kind::TypeAlias))
+                        .is_some_and(|next| self.leads_back(next, path));
+                rest.extend(ty.types().chain(ty.type_arguments()));
             }
-        }
-        path.pop();
-        false
+            path.pop();
+            leads_back
+        })
     }
 }

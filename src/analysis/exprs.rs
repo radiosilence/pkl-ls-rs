@@ -87,7 +87,7 @@ impl<'a> Analysis<'a> {
                 let operator = expr.operator().map(Node::kind);
                 self.arithmetic_type(&nth(0), operator, &nth(1))
             }
-            Kind::PowerExpr => Type::class(base.number),
+            Kind::PowerExpr => self.power_type(&nth(0), expr.exprs().nth(1)),
             Kind::LetExpr => nth(1),
             Kind::ThrowExpr => Type::NOTHING,
             Kind::TraceExpr | Kind::ParenthesizedExpr => nth(0),
@@ -153,6 +153,25 @@ impl<'a> Analysis<'a> {
                 .is_some_and(|operand| operand.is(*class))
         })
         .map_or(Type::UNKNOWN, Type::class)
+    }
+
+    /// The type of `x ** y`, for the type of `x`.
+    fn power_type(&self, subject: &Type<'a>, exponent: Option<Node<'a>>) -> Type<'a> {
+        let base = &self.base;
+        let Some(class) = self.to_class(subject) else {
+            return Type::UNKNOWN;
+        };
+        if class.is(base.int) {
+            // It is a `Float` if the exponent is negative.
+            return match exponent {
+                Some(exponent) if exponent.is(Kind::IntExpr) => class,
+                _ => Type::UNKNOWN,
+            };
+        }
+        [base.float, base.number, base.duration, base.data_size]
+            .into_iter()
+            .find(|it| class.is(*it))
+            .map_or(Type::UNKNOWN, Type::class)
     }
 
     /// The type of `+`, `-`, `*`, `/`, `~/` and `%`, which is unknown where it can be more than one.

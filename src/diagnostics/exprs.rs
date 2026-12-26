@@ -47,7 +47,7 @@ impl<'a> Checker<'_, 'a> {
         } else if ty.is_unknown() || self.analysis.is_constrained(&tested) {
             // Whether conditions hold is only known when the program runs.
             None
-        } else if self.analysis.is_subtype(&ty, &tested) {
+        } else if self.analysis.is_always(&ty, &tested) {
             Some(true)
         } else {
             (!self.can_be(&ty, &tested)).then_some(false)
@@ -68,13 +68,11 @@ impl<'a> Checker<'_, 'a> {
         if ty.is_unknown() {
             return;
         }
-        if self.analysis.is_subtype(&ty, &target) {
-            if !self.analysis.is_constrained(&target) {
-                let fix = remove_from_operand("Remove type cast", node);
-                self.unnecessary(node, "Type cast is redundant")
-                    .at(range)
-                    .fix(fix);
-            }
+        if self.analysis.is_always(&ty, &target) {
+            let fix = remove_from_operand("Remove type cast", node);
+            self.unnecessary(node, "Type cast is redundant")
+                .at(range)
+                .fix(fix);
         } else if !self.can_be(&ty, &target) {
             self.error(node, "Type cast cannot succeed").at(range);
         }

@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use crate::{
     edit::Edit,
+    render,
     syntax::{FileId, Kind, Node},
     workspace::PackageUri,
 };
@@ -74,7 +75,11 @@ impl<'a> Fix<'a> {
                     .or_else(|| definition.children().next());
                 Edit::insert(
                     first.map_or(0, Node::start),
-                    format!("{} module {name}\n\n", modifier.text()),
+                    format!(
+                        "{} module {}\n\n",
+                        modifier.text(),
+                        render::identifier(name)
+                    ),
                 )
             }
         };

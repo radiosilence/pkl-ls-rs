@@ -1,6 +1,6 @@
 //! The types of definitions, and those that are written out.
 
-use super::{Analysis, Bindings, Task, Type, TypeKind, Value};
+use super::{Analysis, Bindings, Task, Type, TypeKind, Value, scope::is_generator_body};
 use crate::syntax::{Kind, Node};
 
 /// What to put in for parts of a type as it is written.
@@ -60,8 +60,13 @@ impl<'a> Analysis<'a> {
             Kind::ConstrainedType => {
                 let ty = part(written.type_child()).with_constraint(Some(written));
                 // `List.mapNonNull()` returns a `List<Result(this != null)>`.
-                if self.is_nullable(&ty) && self.failed_condition(&ty, Some(&Value::Null)).is_some()
-                {
+                // The condition may name the type it is part of.
+                let refuses_null = || {
+                    self.once(written, Task::Condition, || {
+                        self.failed_condition(&ty, Some(&Value::Null)).is_some()
+                    })
+                };
+                if self.is_nullable(&ty) && refuses_null() == Some(true) {
                     self.non_null(&ty).with_constraint(Some(written))
                 } else {
                     ty
@@ -239,10 +244,7 @@ impl<'a> Analysis<'a> {
         };
         let mut query = self.query("this", None, object);
         let _ = self.each_fact(condition, true, bindings, &mut |step| query.step(step));
-        query
-            .found()
-            .filter(|narrowed| !narrowed.is_unknown())
-            .unwrap_or(element)
+        query.narrow(&element)
     }
 
     /// The type of a parameter that is not given one where it is written.
@@ -318,14 +320,21 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// The type of `this` somewhere.
+    /// The type of `this` somewhere, with what conditions around an expression say about it.
     pub fn this_type(&self, position: Node<'a>, bindings: &Bindings<'a>) -> Type<'a> {
+        let this = self.declared_this_type(position, bindings);
+        let mut query = self.query("this", None, this.clone());
+        let _ = self.each_fact_of_this(position, bindings, &mut |step| query.step(step));
+        query.narrow(&this)
+    }
+
+    fn declared_this_type(&self, position: Node<'a>, bindings: &Bindings<'a>) -> Type<'a> {
         let mut in_predicate = false;
         let mut in_body = false;
         let mut skips_body = false;
         for node in position.upward() {
             match node.kind() {
-                Kind::ObjectBody if skips_body => skips_body = false,
+                Kind::ObjectBody if skips_body => skips_body = is_generator_body(node),
                 Kind::ObjectBody => {
                     in_body = true;
                     if let Some(class) = self.transformed_class(node, bindings) {
