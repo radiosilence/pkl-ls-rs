@@ -166,7 +166,7 @@ fn a_module_that_is_in_no_file_is_copied_for_the_editor() {
     let main = client.open("main.pkl", "foo: String");
     let links = client.at("textDocument/definition", &main, 0, 6);
     let target = links[0]["targetUri"].as_str().unwrap().to_owned();
-    let copy = client.folder.path().join("cache/pkl-ls-rs/stdlib/base.pkl");
+    let copy = client.folder.path().join("cache/pkls/stdlib/base.pkl");
     assert_eq!(target, uri(&copy));
     let text = fs::read_to_string(&copy).unwrap();
     assert!(text.contains("class String"));

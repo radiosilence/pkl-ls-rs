@@ -1,11 +1,11 @@
 [package]
-name = "pkl-ls-rs"
+name = "pkls"
 version = "0.1.0"
 edition = "2024"
 description = "A language server for Pkl: diagnostics, completion, navigation, renaming and formatting in one binary"
 # The vendored grammar and standard library are Apple's, under Apache-2.0.
 license = "MIT AND Apache-2.0"
-repository = "https://github.com/radiosilence/pkl-ls-rs"
+repository = "https://github.com/radiosilence/pkls"
 keywords = ["pkl", "language-server", "lsp", "configuration", "formatter"]
 categories = ["development-tools"]
 include = ["/src", "/grammar", "/stdlib", "/build.rs", "/README.md", "/CHANGELOG.md", "/LICENSE", "/NOTICE"]

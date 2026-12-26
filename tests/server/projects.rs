@@ -167,13 +167,13 @@ fn what_was_synced_is_known_the_next_time() {
 fn a_folder_cannot_bring_the_state_of_its_projects() {
     let mut client = setup().start();
     client.request("pkl/syncProjects", Value::Null);
-    let state = client.folder.path().join("cache/pkl-ls-rs/projects");
+    let state = client.folder.path().join("cache/pkls/projects");
     let state = fs::read_dir(state).unwrap().next().unwrap().unwrap();
     let state = fs::read_to_string(state.path()).unwrap();
     assert!(state.contains("birds"), "{state}");
 
     let setup = setup();
-    for name in [".pkl-lsp/projects.json", ".pkl-ls-rs/projects.json"] {
+    for name in [".pkl-lsp/projects.json", ".pkls/projects.json"] {
         setup.write(name, &state);
     }
     let mut client = setup.start();

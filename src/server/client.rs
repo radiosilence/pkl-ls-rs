@@ -92,7 +92,7 @@ pub fn read(params: &InitializeParams) -> (Client, Abilities) {
         versioned_edits: workspace
             .workspace_edit
             .is_some_and(|it| it.document_changes == Some(true)),
-        copies: (!is_made_for_pkl).then(|| Copies::new(cache_directory("pkl-ls-rs"))),
+        copies: (!is_made_for_pkl).then(|| Copies::new(cache_directory("pkls"))),
     };
     let watches_files = workspace.did_change_watched_files;
     let abilities = Abilities {

@@ -9,7 +9,7 @@ name: CI/CD
 # protection.
 #
 # CD releases when a push to main changes the version (a merged
-# release pull request, see CLAUDE.md). `pkl-ls-rs` is built for
+# release pull request, see CLAUDE.md). `pkls` is built for
 # every platform alongside the checks, the macOS builds signed and notarised;
 # once `Checks` and every build have passed, the archives are published as the
 # GitHub release with checksums and provenance, and the Homebrew formula moves
@@ -291,12 +291,12 @@ jobs:
             gh run cancel "$id" --repo "$GITHUB_REPOSITORY" || true
           done
 
-  # pkl-ls-rs for every platform editors download it for, each on
+  # pkls for every platform editors download it for, each on
   # a native runner (both Apple targets on Apple silicon, where x86_64 is a
   # cross-compile Xcode supports). Linux builds are static musl binaries, so
   # one archive runs on any distribution. Archive names are a contract with
   # the editors that download them (see CLAUDE.md): the tarballs hold
-  # `pkl-ls-rs` at their root, the zips `pkl-ls-rs.exe`.
+  # `pkls` at their root, the zips `pkls.exe`.
   #
   # Never on a pull request: a push to main that changes the code builds every
   # platform, so one that has broken shows there and is fixed forward before a
@@ -355,7 +355,7 @@ jobs:
         uses: radiosilence/blit-workflows/macos-notarise@c8a650dfa5a0fbe012c61eab28f615c1983aee18
         with:
           binaries: |
-            target/${{ matrix.target }}/release/pkl-ls-rs
+            target/${{ matrix.target }}/release/pkls
           certificate-p12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           certificate-password: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
@@ -367,15 +367,15 @@ jobs:
         if: env.SHIP == 'true'
         run: |
           case "$TARGET" in
-            *-windows-*) pwsh -NoProfile -Command "Compress-Archive -Path target/$TARGET/release/pkl-ls-rs.exe -DestinationPath pkl-ls-rs-$TARGET.zip" ;;
-            *) tar -czvf "pkl-ls-rs-$TARGET.tar.gz" -C "target/$TARGET/release" pkl-ls-rs ;;
+            *-windows-*) pwsh -NoProfile -Command "Compress-Archive -Path target/$TARGET/release/pkls.exe -DestinationPath pkls-$TARGET.zip" ;;
+            *) tar -czvf "pkls-$TARGET.tar.gz" -C "target/$TARGET/release" pkls ;;
           esac
       # Kept long enough for a late re-run of a failed publish to find them.
       - if: env.SHIP == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pkl-ls-rs-${{ matrix.target }}
-          path: pkl-ls-rs-${{ matrix.target }}.*
+          name: pkls-${{ matrix.target }}
+          path: pkls-${{ matrix.target }}.*
           if-no-files-found: error
           retention-days: 90
 
@@ -432,7 +432,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pkl-ls-rs-*
+          pattern: pkls-*
           path: ${{ runner.temp }}/archives
           merge-multiple: true
       - name: Check the GitHub release can follow
@@ -460,24 +460,24 @@ jobs:
         name: Look for the version on crates.io
         run: |
           cd "$RUNNER_TEMP"
-          status=$(curl -sS -o index -w '%{http_code}' https://index.crates.io/pk/l-/pkl-ls-rs)
+          status=$(curl -sS -o index -w '%{http_code}' https://index.crates.io/pk/ls/pkls)
           case "$status" in
             200) ;;
             404) : > index ;;
-            *) echo "::error::cannot tell whether pkl-ls-rs $VERSION is on crates.io: HTTP $status"; exit 1 ;;
+            *) echo "::error::cannot tell whether pkls $VERSION is on crates.io: HTTP $status"; exit 1 ;;
           esac
           if ! grep -qF "\"vers\":\"$VERSION\"" index; then
             echo "missing=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          curl -fsS -o crate.tar.gz "https://static.crates.io/crates/pkl-ls-rs/pkl-ls-rs-$VERSION.crate"
-          tar -xzf crate.tar.gz "pkl-ls-rs-$VERSION/.cargo_vcs_info.json"
-          commit=$(jq -r .git.sha1 "pkl-ls-rs-$VERSION/.cargo_vcs_info.json")
+          curl -fsS -o crate.tar.gz "https://static.crates.io/crates/pkls/pkls-$VERSION.crate"
+          tar -xzf crate.tar.gz "pkls-$VERSION/.cargo_vcs_info.json"
+          commit=$(jq -r .git.sha1 "pkls-$VERSION/.cargo_vcs_info.json")
           if [ "$commit" != "$GITHUB_SHA" ]; then
-            echo "::error::pkl-ls-rs $VERSION on crates.io was built from $commit, not $GITHUB_SHA. Re-run the failed jobs of that commit's run, or release a new version."
+            echo "::error::pkls $VERSION on crates.io was built from $commit, not $GITHUB_SHA. Re-run the failed jobs of that commit's run, or release a new version."
             exit 1
           fi
-          echo "pkl-ls-rs $VERSION is already on crates.io, from this commit"
+          echo "pkls $VERSION is already on crates.io, from this commit"
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # v1
         if: steps.published.outputs.missing == 'true'
         with:
@@ -496,7 +496,7 @@ jobs:
 
   # The GitHub release, which is what editors download from: every
   # archive, SHA256SUMS over them, and a build provenance attestation for each
-  # (`gh attestation verify <archive> --repo radiosilence/pkl-ls-rs`). The
+  # (`gh attestation verify <archive> --repo radiosilence/pkls`). The
   # action creates the tag through the API, on the commit that was built:
   # GitHub refuses a git push of it from the workflow token for any commit that
   # changes a workflow. A re-run finds the release and tag and fills in what is
@@ -530,7 +530,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pkl-ls-rs-*
+          pattern: pkls-*
           path: artifacts
           merge-multiple: true
       # Archives that are out stay as they are: their checksums are pinned.
@@ -553,18 +553,18 @@ jobs:
       - name: Checksums
         working-directory: artifacts
         run: |
-          count=$(find . -maxdepth 1 \( -name 'pkl-ls-rs-*.tar.gz' -o -name 'pkl-ls-rs-*.zip' \) | wc -l)
+          count=$(find . -maxdepth 1 \( -name 'pkls-*.tar.gz' -o -name 'pkls-*.zip' \) | wc -l)
           if [ "$count" -ne 6 ]; then
             echo "::error::expected 6 archives, found $count"
             ls -l
             exit 1
           fi
-          sha256sum pkl-ls-rs-* > SHA256SUMS
+          sha256sum pkls-* > SHA256SUMS
           cat SHA256SUMS
       - if: steps.released.outputs.complete != 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: artifacts/pkl-ls-rs-*
+          subject-path: artifacts/pkls-*
       - name: Release notes
         run: |
           awk -v h="## $VERSION" '$0==h{f=1;next} f&&/^## /{exit} f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
@@ -582,7 +582,7 @@ jobs:
           body_path: ${{ runner.temp }}/notes.md
           fail_on_unmatched_files: true
           files: |
-            artifacts/pkl-ls-rs-*
+            artifacts/pkls-*
             artifacts/SHA256SUMS
 
   # After the release, so the formula never names an archive that does not
@@ -613,58 +613,58 @@ jobs:
         run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS
       - name: Write the formula
         run: |
-          current=$(sed -n 's/^ *version "\(.*\)"$/\1/p' tap/Formula/pkl-ls-rs.rb 2>/dev/null || true)
+          current=$(sed -n 's/^ *version "\(.*\)"$/\1/p' tap/Formula/pkls.rb 2>/dev/null || true)
           if [ -n "$current" ] && [ "$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
             echo "the formula is already at $current, which is newer than $VERSION"
             exit 0
           fi
-          sha() { awk -v f="pkl-ls-rs-$1.tar.gz" '$2==f{print $1; n++} END{exit n!=1}' SHA256SUMS; }
+          sha() { awk -v f="pkls-$1.tar.gz" '$2==f{print $1; n++} END{exit n!=1}' SHA256SUMS; }
           mac_arm=$(sha aarch64-apple-darwin); mac_intel=$(sha x86_64-apple-darwin)
           linux_arm=$(sha aarch64-unknown-linux-musl); linux_intel=$(sha x86_64-unknown-linux-musl)
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
-          cat > tap/Formula/pkl-ls-rs.rb <<FORMULA
-          class PklLsRs < Formula
+          cat > tap/Formula/pkls.rb <<FORMULA
+          class Pkls < Formula
             desc "Language server for Pkl"
             homepage "https://github.com/$GITHUB_REPOSITORY"
             version "$VERSION"
             license all_of: ["MIT", "Apache-2.0"]
             on_macos do
               on_arm do
-                url "$base/pkl-ls-rs-aarch64-apple-darwin.tar.gz"
+                url "$base/pkls-aarch64-apple-darwin.tar.gz"
                 sha256 "$mac_arm"
               end
               on_intel do
-                url "$base/pkl-ls-rs-x86_64-apple-darwin.tar.gz"
+                url "$base/pkls-x86_64-apple-darwin.tar.gz"
                 sha256 "$mac_intel"
               end
             end
             on_linux do
               on_arm do
-                url "$base/pkl-ls-rs-aarch64-unknown-linux-musl.tar.gz"
+                url "$base/pkls-aarch64-unknown-linux-musl.tar.gz"
                 sha256 "$linux_arm"
               end
               on_intel do
-                url "$base/pkl-ls-rs-x86_64-unknown-linux-musl.tar.gz"
+                url "$base/pkls-x86_64-unknown-linux-musl.tar.gz"
                 sha256 "$linux_intel"
               end
             end
             def install
-              bin.install "pkl-ls-rs"
+              bin.install "pkls"
             end
             test do
-              assert_match version.to_s, shell_output("#{bin}/pkl-ls-rs --version")
+              assert_match version.to_s, shell_output("#{bin}/pkls --version")
             end
           end
           FORMULA
       - name: Push it
         working-directory: tap
         run: |
-          git add Formula/pkl-ls-rs.rb
+          git add Formula/pkls.rb
           if git diff --cached --quiet; then
             echo "the formula is already at $VERSION"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "pkl-ls-rs $VERSION"
+          git commit -m "pkls $VERSION"
           git push
