@@ -2,7 +2,7 @@
 
 use pkl_ls::syntax::{Kind, Node, Tree};
 
-use crate::snippets;
+use super::snippets;
 
 #[test]
 fn trees_have_the_expected_shape() {

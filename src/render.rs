@@ -2,7 +2,21 @@
 //!
 //! The conditions in types are left out, and so are the modules that names are qualified with.
 
-use crate::syntax::{Kind, Node};
+use std::borrow::Cow;
+
+use crate::{
+    format,
+    syntax::{Kind, Node},
+};
+
+/// A name as it is written, which is with backticks if it is no plain word.
+pub fn identifier(name: &str) -> Cow<'_, str> {
+    if format::is_identifier(name) {
+        name.into()
+    } else {
+        format!("`{name}`").into()
+    }
+}
 
 /// `name: Type`, or `_`.
 pub fn parameter(parameter: Node<'_>) -> String {
@@ -107,6 +121,20 @@ mod tests {
             assert_eq!(shown(written), expected, "{written}");
         }
         assert_eq!(ty(None), "unknown");
+    }
+
+    #[test]
+    fn names_that_are_no_plain_words_are_quoted() {
+        for (name, expected) in [
+            ("foo", "foo"),
+            ("$é1", "$é1"),
+            ("1foo", "`1foo`"),
+            ("foo-bar", "`foo-bar`"),
+            ("class", "`class`"),
+            ("record", "`record`"),
+        ] {
+            assert_eq!(identifier(name), expected);
+        }
     }
 
     #[test]

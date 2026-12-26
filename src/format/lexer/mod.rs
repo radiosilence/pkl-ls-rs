@@ -247,6 +247,13 @@ fn did_you_mean(found: &str, expected: &str) -> String {
     format!("Unexpected character `{found}`. Did you mean `{expected}`?")
 }
 
+/// Whether a word names something without backticks around it.
+pub fn is_identifier(word: &str) -> bool {
+    word.starts_with(is_identifier_start)
+        && word.chars().all(is_identifier_part)
+        && TokenKind::of_word(word) == TokenKind::Identifier
+}
+
 /// Pkl reads source as UTF-16 and classifies each unit alone, so a character that needs two is
 /// never part of an unquoted identifier.
 fn is_single_unit(c: char) -> bool {

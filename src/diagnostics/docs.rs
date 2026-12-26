@@ -3,9 +3,6 @@
 use super::Checker;
 use crate::syntax::{DocComment, Kind};
 
-/// What a link can name that is shown as code.
-const KEYWORDS: [&str; 6] = ["null", "true", "false", "this", "unknown", "nothing"];
-
 impl Checker<'_, '_> {
     pub(super) fn check_docs(&mut self) {
         for comment in self
@@ -20,7 +17,7 @@ impl Checker<'_, '_> {
             };
             let contents = DocComment::of(comment);
             for link in contents.links() {
-                if KEYWORDS.contains(&link.target()) {
+                if link.is_keyword() {
                     continue;
                 }
                 for (path, range) in link.parts() {

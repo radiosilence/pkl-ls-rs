@@ -38,6 +38,7 @@ pub use project::{
     Dependency, PROJECT_FILE, Project, ProjectMetadata, ReaderCommand, ResolvedDependency,
 };
 pub use settings::Settings;
+use uri::normalize_path;
 pub use uri::{Uri, split_scheme};
 pub use version::Version;
 
@@ -430,6 +431,8 @@ impl Workspace {
     }
 
     pub fn resolve_on_modulepath(&self, path: &str, project: Option<&Project>) -> Option<Place> {
+        // No number of `..` leads out of the module path.
+        let path = normalize_path(&format!("/{}", path.trim_start_matches('/')));
         let path = path.trim_start_matches('/');
         let roots = self.modulepath(project);
         roots

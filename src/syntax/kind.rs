@@ -259,6 +259,11 @@ impl Kind {
         self >= Self::Identifier
     }
 
+    /// Whether this is a token that is no word.
+    pub fn is_punctuation(self) -> bool {
+        self >= Self::LParen || self == Self::Quote
+    }
+
     pub fn is_expr(self) -> bool {
         (Self::ThisExpr..=Self::ParenthesizedExpr).contains(&self)
     }

@@ -262,12 +262,12 @@ impl<'a> Analysis<'a> {
             }
             ("Map", _) => {
                 let mut entries: Vec<(Value, Value)> = Vec::new();
-                for entry in arguments.chunks_exact(2) {
+                for [key, value] in arguments.as_chunks().0 {
                     // A key that comes again would have to replace its value.
-                    if entry[0].is_in(entries.iter().map(|(key, _)| key))? {
+                    if key.is_in(entries.iter().map(|(key, _)| key))? {
                         return None;
                     }
-                    entries.push((entry[0].clone(), entry[1].clone()));
+                    entries.push((key.clone(), value.clone()));
                 }
                 Some(Value::Map(entries.into()))
             }

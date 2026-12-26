@@ -4,6 +4,7 @@
 //! while nothing changes, and is thrown away. That is what lets it keep every
 //! answer it has given without ever asking whether one is still true.
 
+mod annotations;
 mod base;
 mod constraints;
 mod definitions;
@@ -12,13 +13,13 @@ mod expected;
 mod exprs;
 mod imports;
 mod members;
+mod named;
 mod names;
 mod query;
 mod reference;
 mod relations;
 mod scope;
 mod types;
-mod version;
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -33,6 +34,7 @@ use crate::{
     workspace::{File, Project, Workspace},
 };
 
+pub use annotations::Deprecation;
 pub use base::Base;
 pub use constraints::Value;
 pub use definitions::Substitution;

@@ -49,7 +49,6 @@ impl Search<'_> {
         };
         let found = match *part {
             "." => vec![directory.clone()],
-            ".." => directory.parent().into_iter().collect(),
             part if !part.contains(['[', '{', '\\', '*', '?']) => self
                 .workspace
                 .resolve(directory, part)

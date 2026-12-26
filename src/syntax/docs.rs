@@ -97,13 +97,21 @@ impl DocComment {
 }
 
 impl<'d> DocLink<'d> {
+    /// Whether it is a word of the language that is only to be shown as code.
+    pub fn is_keyword(&self) -> bool {
+        matches!(
+            self.target(),
+            "null" | "true" | "false" | "this" | "unknown" | "nothing"
+        )
+    }
+
     /// What it names.
     pub fn target(&self) -> &'d str {
         &self.comment.text[self.target.clone()]
     }
 
     /// `Foo` and `Foo.bar` for `Foo.bar`, each with where its last name is in the module.
-    pub fn parts(&self) -> impl Iterator<Item = (&'d str, Range<usize>)> {
+    pub fn parts(&self) -> impl Iterator<Item = (&'d str, Range<usize>)> + use<'d> {
         let target = self.target();
         let start = self.comment.source(self.target.start);
         let mut from = 0;

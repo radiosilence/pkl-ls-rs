@@ -375,6 +375,19 @@ impl<'t> Node<'t> {
         }
         Some(hit)
     }
+
+    /// The token or comment that a caret at `offset` touches. Where two meet it is the one that is
+    /// a name, or else a word.
+    pub fn token_at(self, offset: usize) -> Option<Self> {
+        let rank = |token: &Self| (!token.is(Kind::Identifier), token.kind().is_punctuation());
+        let inner = self.children().filter(|child| child.touches(offset));
+        if self.children().next().is_none() {
+            return self.touches(offset).then_some(self);
+        }
+        inner
+            .filter_map(|child| child.token_at(offset))
+            .min_by_key(rank)
+    }
 }
 
 /// A node's children.

@@ -13,6 +13,8 @@ mod printer;
 mod token;
 mod tree;
 
+pub use lexer::is_identifier;
+
 /// Which version of Pkl's grammar the output is written for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GrammarVersion {
