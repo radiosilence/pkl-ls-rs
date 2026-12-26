@@ -99,7 +99,7 @@ fn a_whole_uri_is_encoded_whether_or_not_it_is_a_pattern() {
         format!("{folder}lib/my%20birds/*.pkl"),
     ] {
         let matches = editor.workspace.locate_all(&pattern, main, None).unwrap();
-        assert_eq!(matches.places, [target.clone()], "{pattern}");
+        assert_eq!(matches.places, std::slice::from_ref(&target), "{pattern}");
     }
 }
 
