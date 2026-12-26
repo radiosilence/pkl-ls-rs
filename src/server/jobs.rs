@@ -189,7 +189,7 @@ fn fetch(uri: &Uri) -> anyhow::Result<String> {
         reqwest::blocking::Client::builder()
             .https_only(true)
             .timeout(TIMEOUT)
-            .user_agent("pkl-ls-rs")
+            .user_agent("pkls")
             .build()
     });
     let client = CLIENT.as_ref()?;

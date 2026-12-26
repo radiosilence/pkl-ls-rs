@@ -1,8 +1,8 @@
 # Benchmarks
 
-Run 2026-12-26 (2bdd16e) on an Apple M1 Pro with 8 cores and macOS 27.0.1, at a load average of 4 to 5. pkl-lsp is 0.10.0 as Homebrew installs it, on OpenJDK 27.0.1.1. pkl-ls-rs is the release build. Both work on [pkl-pantry](https://github.com/apple/pkl-pantry) at `04f639691ed2`, which has 369 modules and 50,000 lines, with its projects synced beforehand.
+Run 2026-12-26 (2bdd16e) on an Apple M1 Pro with 8 cores and macOS 27.0.1, at a load average of 4 to 5. pkl-lsp is 0.10.0 as Homebrew installs it, on OpenJDK 27.0.1.1. pkls is the release build. Both work on [pkl-pantry](https://github.com/apple/pkl-pantry) at `04f639691ed2`, which has 369 modules and 50,000 lines, with its projects synced beforehand.
 
-| | pkl-lsp | pkl-ls-rs |
+| | pkl-lsp | pkls |
 | --- | ---: | ---: |
 | Starting, ms | 245 (243.6–247.9) | 5.8 (5.4–18.9) |
 | Starting and checking a module, ms | 978 (962.6–1005.4) | 18.3 (18.1–44.3) |
@@ -39,10 +39,10 @@ python3 tests/bench.py pkl-pantry
 
 Run 2026-12-26 (2bdd16e) on the same clone, with `python3 tests/pantry.py pkl-pantry`. Pantry's code is tested and released, so an error in it is a mistake of the server's, and a warning may be one.
 
-| | pkl-lsp | pkl-ls-rs |
+| | pkl-lsp | pkls |
 | --- | ---: | ---: |
 | Errors | 3 | 0 |
 | Warnings | 403 | 82 |
 | Hints | 23 | 42 |
 
-291 of pkl-lsp's warnings are "Expression is always 'true'". Of the 32 problems that only pkl-ls-rs reports, 28 are hints about casts, conversions and assertions that do nothing. The other four are warnings about values that may be null, or of another type, where nothing in the types rules that out.
+291 of pkl-lsp's warnings are "Expression is always 'true'". Of the 32 problems that only pkls reports, 28 are hints about casts, conversions and assertions that do nothing. The other four are warnings about values that may be null, or of another type, where nothing in the types rules that out.

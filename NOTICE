@@ -1,7 +1,7 @@
-pkl-ls-rs
+pkls
 Copyright (c) 2026 james cleveland
 
-pkl-ls-rs is a port to Rust of pkl-lsp (https://github.com/apple/pkl-lsp) and
+pkls is a port to Rust of pkl-lsp (https://github.com/apple/pkl-lsp) and
 of the formatter of Pkl (https://github.com/apple/pkl), and its tests are
 ports of theirs. Both are
 

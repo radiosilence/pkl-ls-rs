@@ -1,4 +1,4 @@
-# pkl-ls-rs
+# pkls
 
 A language server for [Pkl](https://pkl-lang.org), ported from [pkl-lsp](https://github.com/apple/pkl-lsp). README.md has the settings and the differences. The [kōan standard](https://github.com/radiosilence/koan/blob/main/STANDARD.md) applies throughout.
 
@@ -56,7 +56,7 @@ One loop in `src/server/` owns every module and answers from them in turn. Whate
 - **No input overflows the stack or takes quadratic time.** The formatter limits how deep code can nest, and answers to the editor stop at `MAX_NESTING` levels, since clients refuse JSON that is nested too deep.
 - **Settings keep pkl-lsp's names**, and requests of its own such as `pkl/fileContents` its shapes, so an extension made for it works with this server.
 - **Pkl describes projects in an order of its own**, so every answer names its file.
-- **The release archive names are a contract with whatever downloads them**: `pkl-ls-rs-<target>.tar.gz`, or `.zip` on Windows.
+- **The release archive names are a contract with whatever downloads them**: `pkls-<target>.tar.gz`, or `.zip` on Windows.
 
 ## Vendored files
 

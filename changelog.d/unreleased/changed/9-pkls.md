@@ -1,0 +1,1 @@
+- **The server is called `pkls`.** So are its crate, its Homebrew formula and its archives, which were `pkl-ls-rs` in 0.1.0. An editor has to run `pkls`, and projects have to be synced once more, as what `pkl` said about them is kept under the new name.

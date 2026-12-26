@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as home:
     theirs, ours = (problems(command, home) for command in SERVERS.values())
 show("Both", ours & theirs)
 show("Only pkl-lsp", theirs - ours)
-show("Only pkl-ls-rs", ours - theirs)
-for name, found in (("pkl-lsp", theirs), ("pkl-ls-rs", ours)):
+show("Only pkls", ours - theirs)
+for name, found in (("pkl-lsp", theirs), ("pkls", ours)):
     counts = collections.Counter(severity for _, _, _, severity, _ in found)
     print(f"\n{name}: {len(found)} problems, {dict(counts)}")

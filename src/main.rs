@@ -32,7 +32,7 @@ fn main() -> ExitCode {
     match serve() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("pkl-ls-rs: {error:#}");
+            eprintln!("pkls: {error:#}");
             ExitCode::FAILURE
         }
     }

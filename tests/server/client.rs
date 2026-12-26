@@ -73,7 +73,7 @@ impl Setup {
     pub fn start(self) -> Client {
         let workspace = self.workspace();
         fs::create_dir_all(&workspace).unwrap();
-        let mut server = Command::new(env!("CARGO_BIN_EXE_pkl-ls-rs"))
+        let mut server = Command::new(env!("CARGO_BIN_EXE_pkls"))
             .env("XDG_CACHE_HOME", self.folder.path().join("cache"))
             .env("HOME", self.folder.path())
             .env("PATH", &self.path)

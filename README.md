@@ -1,4 +1,4 @@
-# pkl-ls-rs
+# pkls
 
 A language server for [Pkl](https://pkl-lang.org): diagnostics, completion, navigation, renaming and formatting. It is a port of Apple's [pkl-lsp](https://github.com/apple/pkl-lsp) to Rust, takes the same settings, and does more with what it knows about a module.
 
@@ -14,20 +14,20 @@ A language server for [Pkl](https://pkl-lang.org): diagnostics, completion, navi
 ## Quick start
 
 ```sh
-brew install radiosilence/tap/pkl-ls-rs
+brew install radiosilence/tap/pkls
 # or
-mise use -g github:radiosilence/pkl-ls-rs
+mise use -g github:radiosilence/pkls
 # or
-cargo install --locked pkl-ls-rs
+cargo install --locked pkls
 ```
 
-Then have your editor run `pkl-ls-rs`, without arguments. In Zed, install the [Pkl extension](https://github.com/Moshyfawn/pkl-zed) and put this in the settings:
+Then have your editor run `pkls`, without arguments. In Zed, install the [Pkl extension](https://github.com/Moshyfawn/pkl-zed) and put this in the settings:
 
 ```json
 {
   "lsp": {
     "pkl": {
-      "binary": { "path": "pkl-ls-rs" }
+      "binary": { "path": "pkls" }
     }
   },
   "languages": {
@@ -64,7 +64,7 @@ Files that are ignored by git are left out when the workspace is searched.
 
 Medians on an M1 Pro against pkl-lsp 0.10.0, on Apple's [pkl-pantry](https://github.com/apple/pkl-pantry). The requests are for a module of 1,100 lines.
 
-| | pkl-lsp | pkl-ls-rs |
+| | pkl-lsp | pkls |
 | --- | ---: | ---: |
 | Start | 245 ms | 5.8 ms |
 | Start, open a module and know its problems | 978 ms | 18 ms |
@@ -81,7 +81,7 @@ Medians on an M1 Pro against pkl-lsp 0.10.0, on Apple's [pkl-pantry](https://git
 
 As each server lists them when it starts.
 
-| | pkl-lsp | pkl-ls-rs |
+| | pkl-lsp | pkls |
 | --- | :-: | :-: |
 | Diagnostics and quick fixes | ✓ | ✓ |
 | Completion, hover, definition | ✓ | ✓ |
@@ -110,7 +110,7 @@ The settings in [Quick start](#quick-start) have the existing Pkl extension star
 ```json
 "lsp": {
   "pkl": {
-    "binary": { "path": "pkl-ls-rs" },
+    "binary": { "path": "pkls" },
     "initialization_options": { "pkl": { "modulepath": ["lib"] } }
   }
 }
@@ -122,14 +122,14 @@ The settings in [Quick start](#quick-start) have the existing Pkl extension star
 
 ```toml
 [languageServers.pkl]
-cmd = ["pkl-ls-rs"]
+cmd = ["pkls"]
 languages = ["pkl"]
 ```
 
 In Zed, [zed-kakehashi](https://github.com/radiosilence/zed-kakehashi) runs it, with the same settings under `lsp.kakehashi.initialization_options.languageServers`:
 
 ```json
-"pkl": { "cmd": ["pkl-ls-rs"], "languages": ["pkl"] }
+"pkl": { "cmd": ["pkls"], "languages": ["pkl"] }
 ```
 
 ### Neovim
@@ -137,14 +137,14 @@ In Zed, [zed-kakehashi](https://github.com/radiosilence/zed-kakehashi) runs it, 
 With [pkl-neovim](https://github.com/apple/pkl-neovim):
 
 ```lua
-vim.g.pkl_neovim = { start_command = { "pkl-ls-rs" } }
+vim.g.pkl_neovim = { start_command = { "pkls" } }
 ```
 
 Without it, from Neovim 0.11 on:
 
 ```lua
 vim.lsp.config("pkl", {
-  cmd = { "pkl-ls-rs" },
+  cmd = { "pkls" },
   filetypes = { "pkl" },
   root_markers = { "PklProject", ".git" },
 })
@@ -154,12 +154,12 @@ vim.lsp.enable("pkl")
 ### Helix
 
 ```toml
-[language-server.pkl-ls-rs]
-command = "pkl-ls-rs"
+[language-server.pkls]
+command = "pkls"
 
 [[language]]
 name = "pkl"
-language-servers = ["pkl-ls-rs"]
+language-servers = ["pkls"]
 ```
 
 ### VS Code

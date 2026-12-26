@@ -24,7 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PANTRY = pathlib.Path(sys.argv[1]).resolve()
 SERVERS = {
     "pkl-lsp": shlex.split(sys.argv[2] if len(sys.argv) > 2 else "pkl-lsp"),
-    "pkl-ls-rs": [str(ROOT / "target/release/pkl-ls-rs")],
+    "pkls": [str(ROOT / "target/release/pkls")],
 }
 # 1,100 lines, which is about as long as a module written by hand gets.
 MODULE = PANTRY / "packages/com.github.actions/Workflow.pkl"
@@ -248,7 +248,7 @@ def main():
             results[name] = measure(command, home)
     print(f"| | {' | '.join(results)} |")
     print("| --- |" + " ---: |" * len(results))
-    for key in results["pkl-ls-rs"]:
+    for key in results["pkls"]:
         print(f"| {key} | {' | '.join(show(it[key]) for it in results.values())} |")
     print("load average", *(f"{load:.1f}" for load in os.getloadavg()))
 
