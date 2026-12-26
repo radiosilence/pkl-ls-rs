@@ -45,7 +45,7 @@ impl ReaderKind {
 pub struct Reader {
     pub kind: ReaderKind,
     pub scheme: Box<str>,
-    /// The directory of the project that declares it, or `None` if the settings do.
+    /// The directory of the project that declares it, or `None` if none does.
     pub project: Option<Arc<Path>>,
 }
 
@@ -140,7 +140,7 @@ impl Workspace {
         let declared = settings.and_then(|settings| kind.declared(settings));
         let project = if declared.is_some_and(|readers| readers.contains_key(scheme)) {
             Some(project?.directory.as_path().into())
-        } else if kind == ReaderKind::Module && self.settings.readers.contains_key(scheme) {
+        } else if kind == ReaderKind::Module && self.settings.reader(scheme).is_some() {
             None
         } else {
             return None;
@@ -170,7 +170,7 @@ impl Workspace {
         let declared = settings.and_then(|settings| ReaderKind::Module.declared(settings));
         let schemes: IndexSet<_> = declared
             .into_iter()
-            .chain([&self.settings.readers])
+            .chain([&self.settings.readers, &self.settings.known_readers])
             .flat_map(IndexMap::keys)
             .collect();
         schemes
@@ -179,9 +179,20 @@ impl Workspace {
             .collect()
     }
 
+    /// Whether a project or the settings say that there is this reader, and it is not one that is
+    /// known by itself.
+    pub fn is_declared(&self, reader: &Reader) -> bool {
+        reader.project.is_some() || self.settings.readers.contains_key(&*reader.scheme)
+    }
+
+    /// What was heard of a reader so far.
+    pub fn heard_spec(&self, reader: &Reader) -> Option<&Result<Spec, String>> {
+        self.specs.get(reader)
+    }
+
     /// What a reader can do or what is wrong with it, or `None` if that is yet to be heard.
     pub fn spec(&self, reader: &Reader) -> Option<&Result<Spec, String>> {
-        let spec = self.specs.get(reader);
+        let spec = self.heard_spec(reader);
         if spec.is_none() {
             self.want(Want::Reader(reader.clone()));
         }
@@ -191,7 +202,7 @@ impl Workspace {
     /// How to start a reader.
     pub fn reader_command(&self, reader: &Reader) -> Option<ReaderCommand> {
         let Some(project) = &reader.project else {
-            let declared = self.settings.readers.get(&*reader.scheme)?;
+            let declared = self.settings.reader(&reader.scheme)?;
             return Some(in_directories(declared, &self.folders));
         };
         let metadata = &self.projects.get(&**project)?.metadata;

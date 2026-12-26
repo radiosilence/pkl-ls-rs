@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
 use lsp_types::{
     Command, ConfigurationItem, ConfigurationParams, MessageType, notification::Notification,
     request::WorkspaceConfiguration,
@@ -11,7 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{Server, outbox::Question};
-use crate::{format::GrammarVersion, sync::Cli, workspace::Settings};
+use crate::{format::GrammarVersion, sync::on_path, workspace::Settings};
 
 pub(super) const CLI_PATH: &str = "pkl.cli.path";
 const GRAMMAR_VERSION: &str = "pkl.formatter.grammarVersion";
@@ -64,7 +63,7 @@ impl Server {
         let settings = Settings {
             cli: read::<PathBuf>(CLI_PATH, &value)
                 .filter(|path| !path.as_os_str().is_empty())
-                .or_else(Cli::on_path),
+                .or_else(|| on_path("pkl", &[])),
             grammar_version: match read::<String>(GRAMMAR_VERSION, &value).as_deref() {
                 Some("1") => GrammarVersion::V1,
                 Some("2") | None => GrammarVersion::V2,
@@ -79,12 +78,15 @@ impl Server {
                 .filter_map(|path| in_folders(folders, path))
                 .collect(),
             excluded_directories: read(EXCLUDED, &value).unwrap_or_default(),
-            readers: read::<IndexMap<_, _>>(READERS, &value).unwrap_or_default(),
+            readers: read(READERS, &value).unwrap_or_default(),
+            known_readers: self.installed_readers(),
         };
         tracing::debug!(?settings, "took the settings");
         self.has_settings = true;
         if settings != *self.workspace.settings() {
-            let has_other_readers = settings.readers != self.workspace.settings().readers;
+            let before = self.workspace.settings();
+            let has_other_readers = settings.readers != before.readers
+                || settings.known_readers != before.known_readers;
             self.workspace.set_settings(settings);
             if has_other_readers {
                 self.forget_readers();

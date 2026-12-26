@@ -14,9 +14,6 @@ use super::{
 };
 use crate::workspace::ReaderCommand;
 
-/// How long a reader can take to answer.
-const PATIENCE: Duration = Duration::from_secs(10);
-
 /// How long a reader can take to stop once it was asked to.
 const NOTICE: Duration = Duration::from_secs(3);
 
@@ -73,16 +70,26 @@ impl Process {
         })
     }
 
-    /// Asks something and waits for the answer. After an error there is no use in asking more.
-    pub fn ask(&mut self, question: &Question<'_>) -> Result<Answer, ReaderError> {
+    /// Asks something and waits for the answer. After an error there is no use in asking more,
+    /// but if it is only late the answer can still be waited for.
+    pub fn ask(
+        &mut self,
+        question: &Question<'_>,
+        patience: Duration,
+    ) -> Result<Answer, ReaderError> {
         self.asked += 1;
-        let deadline = Instant::now() + PATIENCE;
         // Why nothing can be written shows in what there is, or is not, to read.
         if let Some(questions) = &mut self.questions {
             let _ = questions
                 .write_all(&question.encode(self.asked))
                 .and_then(|()| questions.flush());
         }
+        self.wait(patience)
+    }
+
+    /// Waits for the answer to what was asked last.
+    pub fn wait(&mut self, patience: Duration) -> Result<Answer, ReaderError> {
+        let deadline = Instant::now() + patience;
         loop {
             match self.answers.recv_deadline(deadline) {
                 Ok(Ok(answer)) if answer.request_id == self.asked => return Ok(answer),
@@ -90,8 +97,7 @@ impl Process {
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => return Err(ReaderError::NoReader(error)),
                 Err(RecvTimeoutError::Timeout) => {
-                    let error = format!("it didn't answer within {} seconds", PATIENCE.as_secs());
-                    return Err(ReaderError::NoReader(error));
+                    return Err(ReaderError::Late(patience.as_secs()));
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(ReaderError::NoReader("it stopped".into()));

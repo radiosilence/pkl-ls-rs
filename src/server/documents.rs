@@ -99,6 +99,12 @@ impl Server {
             return;
         }
         self.open.insert(place.clone(), uri);
+        let folders = self.workspace.folders();
+        if let Place::Disk(path) = &place
+            && !folders.iter().any(|folder| path.starts_with(folder))
+        {
+            self.find_readers();
+        }
         self.workspace.set_text(place.clone(), text, version);
         self.workspace.retry_failed();
         self.changed(&place);

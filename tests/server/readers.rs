@@ -1,8 +1,11 @@
 //! External readers, which are processes. Here it is this very test program that is one.
 
 use std::{
-    fs::OpenOptions,
+    fs::{OpenOptions, Permissions},
     io::{Write, stdin},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -21,6 +24,10 @@ fn serve() {
         let uri = question["uri"].as_str().unwrap_or_default();
         let answer = match code {
             0x28 if uri == format!("{served}:/dog.pkl") => json!({ "contents": DOG }),
+            0x28 if uri.ends_with("/slow.pkl") => {
+                std::thread::sleep(Duration::from_secs(5));
+                json!({ "contents": DOG })
+            }
             0x28 if uri.ends_with("/crash.pkl") => std::process::exit(1),
             0x28 => json!({ "error": "there is no such module" }),
             0x2C => json!({ "pathElements": [{ "name": "dog.pkl", "isDirectory": false }] }),
@@ -79,6 +86,139 @@ fn a_module_of_a_reader_is_like_any_other() {
 }
 
 #[test]
+fn hk_reads_its_modules_where_it_is_installed() {
+    let setup = || Setup {
+        options: json!({ "extendedClientCapabilities": {} }),
+        ..Setup::default()
+    };
+    let main = "import \"hk:/dog.pkl\"\n\nfoo = dog.sound\n";
+    let mut client = setup().start();
+    let without = client.open("main.pkl", main);
+    client.expect_problems(&without, &["Cannot resolve import."]);
+
+    let setup = setup();
+    let starts = setup.folder.path().join("starts");
+    let script = format!(
+        "#!/bin/sh\n[ \"$*\" = read ] || exit 1\npwd -P >> '{}'\nSERVED=hk exec '{}' \
+         readers::serve --exact --ignored --nocapture 3>&1 >/dev/null\n",
+        starts.display(),
+        std::env::current_exe().unwrap().display(),
+    );
+    add_program(&setup.path.join("hk"), &script);
+    let mut client = setup.start();
+    let other = client.open("other.pkl", "foo: Int = \"\"\nbar = import(\"\")\n");
+    client.at("textDocument/completion", &other, 1, 14);
+    assert!(!client.problems(&other).is_empty());
+    assert!(!starts.exists(), "nothing needed it yet");
+    let with = client.open("main.pkl", main);
+    client.expect_problems(&with, &[]);
+    let hover = client.at("textDocument/hover", &with, 2, 12);
+    assert!(hover.to_string().contains("It barks."), "{hover}");
+    // A version manager would look there for which hk to run.
+    let home = starts.parent().unwrap().canonicalize().unwrap();
+    let directory = std::fs::read_to_string(&starts).unwrap();
+    assert_eq!(directory.trim_end(), home.to_str().unwrap());
+
+    // What is declared comes first.
+    client.settings = json!({ "pkl.externalModuleReaders": { "hk": reader("other") } });
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({ "settings": null }),
+    );
+    client.expect_problems(&with, &["Cannot resolve import."]);
+}
+
+/// A repository could bring one, and then run anything as soon as it is opened.
+#[test]
+fn hk_is_not_run_from_the_repository_that_is_open() {
+    // The folder that is open need not be all of the repository.
+    for (repository, bin) in [("workspace", "workspace/bin"), (".", "bin")] {
+        let mut setup = Setup {
+            options: json!({ "extendedClientCapabilities": {} }),
+            ..Setup::default()
+        };
+        let folder = setup.folder.path();
+        let runs = folder.join("runs");
+        let script = format!("#!/bin/sh\necho >> '{}'\n", runs.display());
+        std::fs::create_dir_all(folder.join(repository).join(".git")).unwrap();
+        setup.path = folder.join(bin);
+        add_program(&setup.path.join("hk"), &script);
+        let mut client = setup.start();
+        let main = client.open("main.pkl", "import \"hk:/dog.pkl\"\n\nfoo = dog.sound\n");
+        client.expect_problems(&main, &["Cannot resolve import."]);
+        assert!(!runs.exists(), "{bin}");
+    }
+}
+
+/// Nor is it if only a file of the repository is open.
+#[test]
+fn hk_is_not_run_from_around_a_document() {
+    let mut setup = Setup {
+        options: json!({ "extendedClientCapabilities": {} }),
+        ..Setup::default()
+    };
+    let repository = setup.folder.path().join("elsewhere");
+    let runs = setup.folder.path().join("runs");
+    std::fs::create_dir_all(repository.join(".git")).unwrap();
+    setup.path = repository.join("bin");
+    let script = format!("#!/bin/sh\necho >> '{}'\n", runs.display());
+    add_program(&setup.path.join("hk"), &script);
+    let mut client = setup.start();
+    let main = client.uri("main.pkl").replace("/workspace/", "/elsewhere/");
+    client.open_uri(&main, "import \"hk:/dog.pkl\"\n\nfoo = dog\n");
+    client.expect_problems(&main, &["Cannot resolve import."]);
+    assert!(!runs.exists());
+}
+
+#[test]
+fn an_hk_that_is_too_old_is_reported() {
+    let setup = Setup {
+        options: json!({ "extendedClientCapabilities": {} }),
+        ..Setup::default()
+    };
+    add_program(&setup.path.join("hk"), "#!/bin/sh\nexit 2\n");
+    let mut client = setup.start();
+    client.open("main.pkl", "import \"hk:/dog.pkl\"\n\nfoo = dog\n");
+    let message = client.expect("window/showMessage");
+    let message = message["params"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("The installed hk cannot read modules"),
+        "{message}"
+    );
+}
+
+/// As one that is downloaded with a whole repository is.
+#[test]
+fn nothing_else_waits_for_a_module_that_takes_long() {
+    let mut client = start(json!({ "animals": reader("animals") }));
+    let text = "import \"animals:/slow.pkl\"\nimport \"animals:/dog.pkl\"\n\n\
+                foo = dog.sound\nbar: Int = slow.sound\n";
+    let begun = Instant::now();
+    let main = client.open("main.pkl", text);
+    let hover = client.at("textDocument/hover", &main, 3, 12);
+    assert!(hover.to_string().contains("It barks."), "{hover}");
+    assert!(
+        begun.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        begun.elapsed()
+    );
+    // It is not reported as missing, and is used once it is there.
+    let problems = loop {
+        let problems = client.problems(&main);
+        if !problems.is_empty() {
+            break problems;
+        }
+    };
+    assert!(problems[0].starts_with("Type mismatch."), "{problems:?}");
+}
+
+fn add_program(path: &Path, script: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
 fn what_a_reader_has_is_offered() {
     let mut client = start(json!({ "animals": reader("animals") }));
     let main = client.open("main.pkl", "import \"animals:/\"\n");
@@ -134,7 +274,7 @@ fn a_reader_that_crashed_is_started_again_later() {
         "textDocument/didClose",
         json!({ "textDocument": { "uri": crash } }),
     );
-    std::thread::sleep(std::time::Duration::from_millis(2100));
+    std::thread::sleep(Duration::from_millis(2100));
     let main = client.open("main.pkl", MAIN);
     client.expect_problems(&main, &[]);
 }

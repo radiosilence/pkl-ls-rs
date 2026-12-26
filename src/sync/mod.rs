@@ -15,7 +15,7 @@ use thiserror::Error;
 
 use crate::workspace::{PROJECT_FILE, Place, Project, ResolvedDependency};
 
-pub use cli::{Cli, CliError};
+pub use cli::{Cli, CliError, on_path};
 pub use state::load;
 
 /// The file in which Pkl writes down what dependencies resolved to.

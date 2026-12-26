@@ -27,6 +27,8 @@ pub enum Delivery {
 pub(super) enum Progress {
     New,
     Requested,
+    /// It takes long enough that nothing waits for it.
+    Late,
     Failed,
 }
 
@@ -38,7 +40,7 @@ impl Workspace {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => *entry.insert(Progress::New),
         };
-        if progress != Progress::Failed {
+        if matches!(progress, Progress::New | Progress::Requested) {
             self.is_missing_one.set(true);
         }
     }
@@ -58,6 +60,12 @@ impl Workspace {
     /// Whether anything since the last time went without something that is on its way.
     pub fn take_missing(&self) -> bool {
         self.is_missing_one.take()
+    }
+
+    /// Has nothing wait for a module, which is still on its way.
+    pub fn postpone(&mut self, place: Place) {
+        let wanted = self.wanted.get_mut();
+        wanted.insert(Want::Module(place), Progress::Late);
     }
 
     pub fn deliver(&mut self, delivery: Delivery) {
