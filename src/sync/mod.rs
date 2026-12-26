@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::workspace::{PROJECT_FILE, Project, ResolvedDependency};
+use crate::workspace::{PROJECT_FILE, Place, Project, ResolvedDependency};
 
 pub use cli::{Cli, CliError};
 pub use state::load;
@@ -89,13 +89,19 @@ fn evaluate(cli: &Cli, directories: &[PathBuf]) -> Result<Vec<Project>, CliError
         .iter()
         .map(|directory| directory.join(PROJECT_FILE))
         .collect();
-    let metadata = cli.metadata(&files)?;
-    let projects = directories.iter().zip(metadata);
-    Ok(projects
-        .map(|(directory, metadata)| Project {
-            directory: directory.clone(),
-            metadata,
-            resolved: resolved_dependencies(directory),
+    let described = cli.describe(&files)?;
+    Ok(described
+        .into_iter()
+        .filter_map(|it| {
+            let Place::Disk(file) = Place::from_uri(&it.file) else {
+                return None;
+            };
+            let directory = file.parent()?.to_owned();
+            Some(Project {
+                resolved: resolved_dependencies(&directory),
+                metadata: it.metadata,
+                directory,
+            })
         })
         .collect())
 }

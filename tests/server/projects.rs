@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 
 use crate::client::{Client, Setup};
 
-/// Resolves the one dependency of a project, and downloads it from the test's own folder.
+/// Resolves the one dependency of a project, and downloads it from the test's own folder. Like
+/// Pkl, it has an order of its own for the projects that it describes.
 const PKL: &str = r#"#!/bin/sh
 PATH=/usr/bin:/bin
 echo "$@" | tr '\n' ' ' >> "$HOME/calls"
@@ -19,7 +20,13 @@ case "$1" in
       cp "$HOME/deps.json" "$directory/PklProject.deps.json"
     done ;;
   eval)
-    cat "$HOME/metadata.json" ;;
+    shift 5
+    for file in "$@"; do
+      own="$(dirname "$file")/metadata.json"
+      if [ ! -f "$own" ]; then own="$HOME/metadata.json"; fi
+      all="$(sed "s|^{|{\"file\":\"file://$file\",|" "$own")${all:+,$all}"
+    done
+    echo "$all" ;;
   download-package)
     if [ -f "$HOME/offline" ]; then echo "No network." >&2; exit 1; fi
     mkdir -p "$4"
@@ -242,6 +249,23 @@ fn a_project_that_cannot_be_evaluated_does_not_keep_others_from_it() {
     assert!(message.contains("It is broken."), "{message}");
     let main = client.open("main.pkl", MAIN);
     assert!(target(&mut client, &main, 0, 12).ends_with("/Bird.pkl"));
+}
+
+#[test]
+fn every_project_has_its_own_dependencies() {
+    let setup = setup();
+    let text = fs::read_to_string(setup.folder.path().join("metadata.json")).unwrap();
+    let mut metadata: Value = serde_json::from_str(&text).unwrap();
+    metadata["declaredDependencies"] = json!({});
+    setup.write("none/PklProject", "");
+    setup.write("none/metadata.json", &metadata.to_string());
+    let mut client = setup.start();
+    client.request("pkl/syncProjects", Value::Null);
+    let text = "foo = import(\"@birds/Bird.pkl\").name";
+    let main = client.open("main.pkl", text);
+    client.expect_problems(&main, &[]);
+    let other = client.open("none/main.pkl", text);
+    client.expect_problems(&other, &["Cannot find dependency `birds`."]);
 }
 
 #[test]

@@ -179,7 +179,7 @@ def measure(command):
     result["Checking it after an edit, ms"] = times[WARM_UP:]
     # The type of a property that is a class of the module itself.
     options = {"options": {"tabSize": 2, "insertSpaces": True}}
-    caret = {"position": position(text, "\njobs: Mapping<String, Jo", "b")}
+    caret = {"position": position(text, "\njobs: Jo", "bs")}
     requests = [
         ("Hover, ms", "hover", caret),
         ("Definition, ms", "definition", caret),
@@ -196,9 +196,9 @@ def measure(command):
         result[name] = times[WARM_UP:]
     others = sorted((PANTRY / "packages").glob("**/*.pkl"))
     others = [path for path in others if path != MODULE][: OPEN - 1]
+    # One by one, as pkl-lsp can stop answering when they come all at once.
     for path in others:
         server.open(path)
-    for path in others:
         server.wait_for_problems(path)
     memory, processor = server.usage()
     result[f"Memory with {OPEN} modules open, MB"] = [memory]

@@ -8,11 +8,12 @@ use std::{
     process::{Command, ExitStatus, Stdio},
 };
 
+use serde::Deserialize;
 use thiserror::Error;
 
 use crate::workspace::{PackageUri, ProjectMetadata};
 
-/// Evaluates to what [`ProjectMetadata`] has. Of the settings it names those that are needed, as
+/// Evaluates to what [`Described`] has. Of the settings it names those that are needed, as
 /// there are some that cannot be JSON.
 const METADATA: &str = r#"
 let (settings = (it) -> if (it == null) null else new Dynamic {
@@ -21,6 +22,7 @@ let (settings = (it) -> if (it == null) null else new Dynamic {
   externalResourceReaders = it.getPropertyOrNull("externalResourceReaders")
 })
 new JsonRenderer { omitNullProperties = false }.renderValue(new Dynamic {
+  file = import("pkl:reflect").Module(module).uri
   packageName = module.package?.name
   packageUri = module.package?.uri
   declaredDependencies = module.dependencies.toMap().mapValues((_, it) ->
@@ -31,6 +33,14 @@ new JsonRenderer { omitNullProperties = false }.renderValue(new Dynamic {
     settings.apply(module.getPropertyOrNull("resolvedEvaluatorSettings"))
 })
 "#;
+
+/// A project, and the URI of the file it is in.
+#[derive(Debug, Deserialize)]
+pub struct Described {
+    pub file: String,
+    #[serde(flatten)]
+    pub metadata: ProjectMetadata,
+}
 
 #[derive(Debug, Error)]
 pub enum CliError {
@@ -96,8 +106,8 @@ impl Cli {
         self.run("project resolve", directories).map(drop)
     }
 
-    /// Evaluates `PklProject` files, in their order.
-    pub fn metadata(&self, files: &[PathBuf]) -> Result<Vec<ProjectMetadata>, CliError> {
+    /// Evaluates `PklProject` files, in an order that is Pkl's own.
+    pub fn describe(&self, files: &[PathBuf]) -> Result<Vec<Described>, CliError> {
         let options = ["-x", METADATA, "--module-output-separator", ","].map(OsStr::new);
         let files = files.iter().map(|file| file.as_os_str());
         let answer = self.run("eval", options.into_iter().chain(files))?;

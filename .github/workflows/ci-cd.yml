@@ -219,7 +219,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: |
-          if [ "$EVENT" = "pull_request" ] && git diff --name-only HEAD^1 HEAD | grep -qx CHANGELOG.md; then
+          if [ "$EVENT" = "pull_request" ] && ! git diff --quiet HEAD^1 HEAD -- CHANGELOG.md; then
             mise run changelog --check
           else
             mise run changelog --lint
@@ -588,7 +588,7 @@ jobs:
             desc "Language server for Pkl"
             homepage "https://github.com/$GITHUB_REPOSITORY"
             version "$VERSION"
-            license "MIT"
+            license all_of: ["MIT", "Apache-2.0"]
             on_macos do
               on_arm do
                 url "$base/pkl-ls-rs-aarch64-apple-darwin.tar.gz"
