@@ -24,7 +24,7 @@ SERVERS = {
     "pkl-lsp": shlex.split(sys.argv[2] if len(sys.argv) > 2 else "pkl-lsp"),
     "pkl-ls-rs": [str(ROOT / "target/release/pkl-ls-rs")],
 }
-# 1,400 lines, which is about as long as a module written by hand gets.
+# 1,100 lines, which is about as long as a module written by hand gets.
 MODULE = PANTRY / "packages/com.github.actions/Workflow.pkl"
 STARTS = 10
 # A virtual machine compiles what runs often, so most is only measured after a while.
@@ -48,6 +48,7 @@ class Server:
         self.version = 1
         self.answers = queue.Queue()
         self.problems = queue.Queue()
+        self.latest = {}
         threading.Thread(target=self.read, daemon=True).start()
         self.request(
             "initialize",
@@ -76,7 +77,9 @@ class Server:
             message = json.loads(output.read(length))
             method = message.get("method")
             if method == "textDocument/publishDiagnostics":
-                self.problems.put((time.perf_counter(), message["params"]))
+                at, params = time.perf_counter(), message["params"]
+                self.latest[params["uri"]] = params["diagnostics"]
+                self.problems.put((at, params))
             elif method and "id" in message:
                 items = (message.get("params") or {}).get("items", [])
                 self.send({"id": message["id"], "result": [None] * len(items)})
@@ -177,9 +180,9 @@ def measure(command):
     times = [server.edit(MODULE, edited) for edited in edits]
     result["Checking it after the first edit, ms"] = times[:1]
     result["Checking it after an edit, ms"] = times[WARM_UP:]
-    # The type of a property that is a class of the module itself.
     options = {"options": {"tabSize": 2, "insertSpaces": True}}
-    caret = {"position": position(text, "\njobs: Jo", "bs")}
+    # A member of what is known only from the types of two calls.
+    caret = {"position": position(text, "keyjob.", "value.needs is")}
     requests = [
         ("Hover, ms", "hover", caret),
         ("Definition, ms", "definition", caret),
@@ -216,10 +219,15 @@ def show(values):
     return text
 
 
-print("load average", *(f"{load:.1f}" for load in os.getloadavg()))
-results = {name: measure(command) for name, command in SERVERS.items()}
-print(f"| | {' | '.join(results)} |")
-print("| --- |" + " ---: |" * len(results))
-for key in results["pkl-ls-rs"]:
-    print(f"| {key} | {' | '.join(show(it[key]) for it in results.values())} |")
-print("load average", *(f"{load:.1f}" for load in os.getloadavg()))
+def main():
+    print("load average", *(f"{load:.1f}" for load in os.getloadavg()))
+    results = {name: measure(command) for name, command in SERVERS.items()}
+    print(f"| | {' | '.join(results)} |")
+    print("| --- |" + " ---: |" * len(results))
+    for key in results["pkl-ls-rs"]:
+        print(f"| {key} | {' | '.join(show(it[key]) for it in results.values())} |")
+    print("load average", *(f"{load:.1f}" for load in os.getloadavg()))
+
+
+if __name__ == "__main__":
+    main()

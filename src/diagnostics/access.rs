@@ -189,6 +189,7 @@ impl<'a> Checker<'_, 'a> {
         };
         // A `Dynamic|Mapping` is converted because a `Dynamic` has none of a mapping's methods.
         let receiver = analysis.receiver_type(conversion, &Bindings::default());
+        let receiver = analysis.non_null(&receiver);
         if receiver.is_unknown() || !analysis.is_subtype(&receiver, &Type::class(object)) {
             return;
         }
