@@ -85,7 +85,7 @@ impl<'a> Request<'a> {
                     action.command = Some(Command {
                         title: fix.title.clone(),
                         command: DOWNLOAD_PACKAGE.into(),
-                        arguments: Some(vec![package.to_string().into()]),
+                        arguments: Some(vec![package.with_checksum().into()]),
                     });
                 }
             }

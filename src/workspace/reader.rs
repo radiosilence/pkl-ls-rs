@@ -10,7 +10,8 @@ use percent_encoding::utf8_percent_encode;
 use serde::Deserialize;
 
 use super::{
-    File, Place, Project, ReaderCommand, Uri, Want, Workspace, normalize_path, place::PATH,
+    File, Place, Project, ReaderCommand, Uri, Want, Workspace,
+    place::{PATH, normal_path},
     project::EvaluatorSettings,
 };
 
@@ -213,7 +214,7 @@ fn in_directories(command: &ReaderCommand, directories: &[PathBuf]) -> ReaderCom
         let paths: Vec<_> = directories.iter().map(|it| it.join(path)).collect();
         let found = paths.iter().find(|path| path.exists()).or(paths.first());
         found.map_or(path.to_owned(), |path| {
-            normalize_path(&path.to_string_lossy())
+            normal_path(path).to_string_lossy().into_owned()
         })
     };
     let executable = &command.executable;
@@ -249,6 +250,9 @@ mod tests {
         assert_eq!(command("./reader").executable, path("reader"));
         assert_eq!(command("reader").executable, "reader");
         assert_eq!(command("/bin/reader").executable, "/bin/reader");
-        assert_eq!(command("reader").working_dir, Some(path("")));
+        assert_eq!(
+            command("reader").working_dir,
+            Some(folder.path().to_string_lossy().into_owned())
+        );
     }
 }

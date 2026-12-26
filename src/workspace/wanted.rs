@@ -97,10 +97,10 @@ impl Workspace {
         wanted.keys().any(|want| matches!(want, Want::Listing(_)))
     }
 
-    /// Lets what could not be had from the web be asked for again.
+    /// Lets modules that could not be had be asked for again.
     pub fn retry_failed(&mut self) {
         self.wanted.get_mut().retain(|want, progress| {
-            *progress != Progress::Failed || !matches!(want, Want::Module(Place::Https(_)))
+            *progress != Progress::Failed || !matches!(want, Want::Module(_))
         });
     }
 

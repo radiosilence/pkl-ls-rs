@@ -8,12 +8,12 @@ use lsp_types::{
     WorkDoneProgressBegin, WorkDoneProgressCreateParams, WorkDoneProgressEnd,
     notification::Progress, request::WorkDoneProgressCreate,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use super::{Server, configuration::CLI_PATH, outbox::Question};
 use crate::{
     sync::{Cli, CliError, Synced},
-    workspace::{PROJECT_FILE, PackageUri, Place, Project},
+    workspace::{PROJECT_FILE, PackageUri, Place},
 };
 
 const PROGRESS: &str = "pkl.syncProjects";
@@ -29,26 +29,20 @@ pub(super) struct Sync {
     is_running: bool,
     /// Who asked for it.
     asked_by: Vec<RequestId>,
-    /// The `PklProject` files as they were when they were synced, by their directories.
-    synced: FxHashMap<PathBuf, String>,
-    /// The directories of projects that the user was already told are not synced.
+    /// The directories of projects that the user was told are not synced, unless syncing failed
+    /// since.
     offered: FxHashSet<PathBuf>,
     is_cli_missing: bool,
 }
 
-impl Sync {
-    /// Takes the `PklProject` files of some projects, as they are, to be synced.
-    pub fn remember(&mut self, projects: &[Project]) {
-        let text = |directory: &Path| std::fs::read_to_string(directory.join(PROJECT_FILE)).ok();
-        self.synced = projects
-            .iter()
-            .filter_map(|project| Some((project.directory.clone(), text(&project.directory)?)))
-            .collect();
-    }
-}
-
 impl Server {
-    /// Offers to sync the projects of the open documents that never were, once for each.
+    /// Whether a project was synced when its `PklProject` file said the same.
+    fn is_synced(&self, directory: &Path, text: &str) -> bool {
+        let project = self.workspace.project(directory);
+        project.is_some_and(|project| project.text == text)
+    }
+
+    /// Offers to sync the projects of the open documents that are not, once for each.
     pub(super) fn offer_sync(&mut self) {
         // Whether there is a `pkl` to do it with depends on the settings.
         if !self.has_settings {
@@ -59,7 +53,10 @@ impl Server {
             .keys()
             .filter_map(|place| self.workspace.project_directory(place))
             .filter(|directory| self.is_in_folders(directory))
-            .filter(|directory| !self.sync.synced.contains_key(directory))
+            .filter(|directory| {
+                let text = std::fs::read_to_string(directory.join(PROJECT_FILE));
+                text.is_ok_and(|text| !self.is_synced(directory, &text))
+            })
             .collect();
         let mut is_new = false;
         for directory in unsynced {
@@ -104,12 +101,16 @@ impl Server {
         let directory = path
             .parent()
             .filter(|_| path.file_name().is_some_and(|name| name == PROJECT_FILE));
-        let synced = directory.and_then(|directory| self.sync.synced.get(directory));
-        let file = self.workspace.known(place);
-        let (Some(synced), Some(file)) = (synced, file) else {
+        let (Some(directory), Some(file)) = (directory, self.workspace.known(place)) else {
             return;
         };
-        if synced != file.text() && self.workspace.settings().cli.is_some() {
+        // One that never was synced was offered to be when it was opened.
+        let is_declined = self.workspace.project(directory).is_none()
+            && (self.sync.offered.contains(directory) || !self.is_in_folders(directory));
+        if !is_declined
+            && !self.is_synced(directory, file.text())
+            && self.workspace.settings().cli.is_some()
+        {
             self.outbox
                 .offer("A PklProject file was modified.", OFFER, Question::Sync);
         }
@@ -137,7 +138,8 @@ impl Server {
         self.sync.is_running = true;
         let folders = self.workspace.folders().to_vec();
         let excluded = self.workspace.settings().excluded_directories.clone();
-        self.jobs.sync(cli, folders, excluded.into(), cache);
+        let before = self.workspace.projects().cloned().collect();
+        self.jobs.sync(cli, folders, excluded.into(), before, cache);
         if self.abilities.shows_progress {
             let token = NumberOrString::String(PROGRESS.into());
             let params = WorkDoneProgressCreateParams { token };
@@ -162,7 +164,9 @@ impl Server {
         if self.abilities.shows_progress {
             self.progress(WorkDoneProgress::End(WorkDoneProgressEnd::default()));
         }
-        self.sync.remember(&synced.projects);
+        if !synced.errors.is_empty() {
+            self.sync.offered.clear();
+        }
         self.workspace.set_projects(synced.projects);
         self.forget_readers();
         if synced.errors.is_empty() {

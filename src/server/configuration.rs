@@ -154,11 +154,13 @@ fn read<T: DeserializeOwned>(section: &str, value: &impl Fn(&str) -> Option<Valu
         .ok()
 }
 
-/// A path as it is if it is absolute, or else in the first folder that has it.
+/// A path as it is if it is absolute, or else in the first folder that has it. If none does it
+/// may yet be made in the first.
 fn in_folders(folders: &[PathBuf], path: PathBuf) -> Option<PathBuf> {
     if path.is_absolute() {
         return Some(path);
     }
-    let mut paths = folders.iter().map(|folder: &PathBuf| folder.join(&path));
-    paths.find(|path: &PathBuf| Path::exists(path))
+    let mut paths = folders.iter().map(|folder| folder.join(&path));
+    let first = paths.clone().next();
+    paths.find(|path| Path::exists(path)).or(first)
 }

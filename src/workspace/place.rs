@@ -1,7 +1,7 @@
 //! Where a module, or a directory of them, is.
 
 use std::{
-    path::{Component, Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     sync::Arc,
 };
 
@@ -64,18 +64,7 @@ pub enum Place {
 
 impl Place {
     pub fn disk(path: &Path) -> Self {
-        let mut normal = PathBuf::new();
-        for component in path.components() {
-            match component {
-                Component::CurDir => {}
-                // The parent of the root is the root.
-                Component::ParentDir => {
-                    normal.pop();
-                }
-                component => normal.push(component),
-            }
-        }
-        Self::Disk(normal)
+        Self::Disk(normal_path(path))
     }
 
     /// The place that a URI from an editor names.
@@ -116,16 +105,7 @@ impl Place {
         }
         let uri = Uri::parse(text)?;
         match &*uri.scheme {
-            "file" => {
-                let path = uri.decoded_path();
-                // `file:///C:/foo` is `C:/foo`.
-                let path = if cfg!(windows) {
-                    path.trim_start_matches('/')
-                } else {
-                    &path
-                };
-                Some(Self::disk(Path::new(path)))
-            }
+            "file" => Some(Self::disk(Path::new(&file_path(&uri, cfg!(windows))))),
             "pkl" => Some(Self::Stdlib(uri.path)),
             "https" => Some(Self::Https(uri)),
             _ => None,
@@ -210,10 +190,14 @@ impl Place {
         }
     }
 
-    /// Follows a path from this directory, whether or not anything is there.
+    /// Follows a path from this directory, whether or not anything is there. No path leads to
+    /// another machine.
     pub fn join(&self, path: &str) -> Option<Self> {
         match self {
-            Self::Disk(directory) => Some(Self::disk(&directory.join(path))),
+            Self::Disk(directory) => {
+                let path = directory.join(path);
+                (!is_elsewhere(directory, &path)).then(|| Self::disk(&path))
+            }
             Self::Https(uri) => Some(Self::Https(uri.join(path))),
             Self::External { uri, project } => (!uri.is_opaque()).then(|| Self::External {
                 uri: uri.join(path),
@@ -290,10 +274,55 @@ pub(super) fn relative(from: &[String], to: &[String]) -> Option<String> {
     (!path.is_empty()).then_some(path)
 }
 
+/// A path without dot segments.
+pub(super) fn normal_path(path: &Path) -> PathBuf {
+    let mut normal = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            // The parent of the root is the root.
+            Component::ParentDir => {
+                normal.pop();
+            }
+            component => normal.push(component),
+        }
+    }
+    normal
+}
+
+/// Whether a path is on a machine that `from` is not on. Windows signs in to it with the user's
+/// name and password as soon as it looks there, so no import may lead it to.
+pub(super) fn is_elsewhere(from: &Path, path: &Path) -> bool {
+    let machine = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) | Prefix::VerbatimDisk(_) => None,
+            _ => Some(prefix.as_os_str().to_owned()),
+        },
+        _ => None,
+    };
+    machine(path).is_some_and(|other| Some(other) != machine(from))
+}
+
+fn file_path(uri: &Uri, is_windows: bool) -> String {
+    let path = uri.decoded_path();
+    match uri.authority.as_deref() {
+        _ if !is_windows => path,
+        // What another machine shares.
+        Some(host) if host != "localhost" => format!("//{host}{path}"),
+        _ if path.starts_with("//") => path,
+        // `file:///C:/foo` is `C:/foo`.
+        _ => path.trim_start_matches('/').to_owned(),
+    }
+}
+
 fn file_uri(path: &Path) -> String {
     let path = path.to_string_lossy().replace('\\', "/");
-    let slash = if path.starts_with('/') { "" } else { "/" };
-    format!("file://{slash}{}", utf8_percent_encode(&path, PATH))
+    let slashes = match path.as_bytes() {
+        [b'/', b'/', ..] => "",
+        [b'/', ..] => "//",
+        _ => "///",
+    };
+    format!("file:{slashes}{}", utf8_percent_encode(&path, PATH))
 }
 
 fn last_segment(path: &str) -> &str {
@@ -350,6 +379,28 @@ mod tests {
             assert_eq!(place.lsp_uri(), uri);
             assert_eq!(Place::from_uri(uri), place);
         }
+    }
+
+    #[test]
+    fn a_path_on_windows_has_a_drive_or_a_machine() {
+        for (uri, path) in [
+            ("file:///C:/foo%20bar.pkl", "C:/foo bar.pkl"),
+            ("file://server/share/foo.pkl", "//server/share/foo.pkl"),
+        ] {
+            assert_eq!(file_path(&Uri::parse(uri).unwrap(), true), path);
+            assert_eq!(file_uri(Path::new(path)), uri);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn no_import_leads_to_another_machine() {
+        let directory = Place::disk(Path::new("C:/work"));
+        for path in ["//server/share/a.pkl", r"\\server\share\a.pkl"] {
+            assert_eq!(directory.join(path), None);
+        }
+        let shared = Place::disk(Path::new("//server/share/work"));
+        assert!(shared.join("a.pkl").is_some());
     }
 
     #[test]

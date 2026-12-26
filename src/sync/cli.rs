@@ -13,6 +13,9 @@ use thiserror::Error;
 
 use crate::workspace::{PackageUri, ProjectMetadata};
 
+/// How many seconds Pkl may evaluate a file for, as some would never end.
+const TIMEOUT: &str = "60";
+
 /// Evaluates to what [`Described`] has. Of the settings it names those that are needed, as
 /// there are some that cannot be JSON.
 const METADATA: &str = r#"
@@ -84,6 +87,7 @@ impl Cli {
         tracing::debug!(command, "running pkl");
         let output = Command::new(&self.path)
             .args(command.split(' '))
+            .args(["--timeout", TIMEOUT])
             .args(arguments)
             .stdin(Stdio::null())
             .output()

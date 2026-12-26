@@ -62,7 +62,7 @@ struct Server {
     stale: IndexSet<Place>,
     published: FxHashMap<Place, Published>,
     /// Requests that need something that is on its way: a module, or the settings.
-    waiting: Vec<Request>,
+    waiting: Vec<Waiting>,
     /// How many modules, or things to know of external readers, are on their way.
     fetching: usize,
     /// What is in the workspace's folders, once something needed to know.
@@ -77,6 +77,12 @@ struct Server {
     /// Who asked for each package that is being downloaded.
     downloads: HashMap<PackageUri, Vec<RequestId>>,
     is_shut_down: bool,
+}
+
+struct Waiting {
+    request: Request,
+    /// The version of the document that it is about.
+    version: Option<i32>,
 }
 
 /// What the loop does next.
@@ -253,7 +259,7 @@ impl Server {
             return self.outbox.answer(request.id, error);
         }
         if !self.has_settings {
-            return self.waiting.push(request);
+            return self.wait(request);
         }
         self.refresh_unwatched();
         self.workspace.take_missing();
@@ -265,7 +271,7 @@ impl Server {
             });
         if self.workspace.take_missing() {
             // It is answered again once that is here.
-            self.waiting.push(request);
+            self.wait(request);
         } else if let Some(answer) = answer.transpose() {
             self.outbox.answer(request.id, answer);
         }
@@ -288,8 +294,8 @@ impl Server {
 
     fn react(&mut self, event: Event) {
         match event {
-            Event::Fetched(delivery) => {
-                if let Some(delivery) = delivery {
+            Event::Fetched(delivery, origin) => {
+                if let Some(delivery) = delivery.filter(|_| self.jobs.is_current(origin)) {
                     self.check_reader(&delivery);
                     self.workspace.deliver(delivery);
                 }
@@ -305,9 +311,28 @@ impl Server {
     }
 
     fn answer_waiting(&mut self) {
-        for request in std::mem::take(&mut self.waiting) {
-            self.request(request);
+        for Waiting { request, version } in std::mem::take(&mut self.waiting) {
+            if version == self.version(&request) {
+                self.request(request);
+            } else {
+                // A position in it may be that of something else by now.
+                let message = "The document was changed.".to_owned();
+                let error = Err((ErrorCode::ContentModified, message));
+                self.outbox.answer(request.id, error);
+            }
         }
+    }
+
+    fn wait(&mut self, request: Request) {
+        let version = self.version(&request);
+        self.waiting.push(Waiting { request, version });
+    }
+
+    /// The version of the document that a request is about, if it is about one that is open.
+    fn version(&self, request: &Request) -> Option<i32> {
+        let uri = request.params.pointer("/textDocument/uri")?.as_str()?;
+        let place = self.client.place(&Url::parse(uri).ok()?);
+        self.workspace.known(&place)?.version
     }
 
     /// Starts to get the modules that something asked for and that are not here.
@@ -332,7 +357,6 @@ impl Server {
         for folder in folders.iter().filter(|folder| !known.contains(*folder)) {
             projects.extend(crate::sync::load(folder));
         }
-        self.sync.remember(&projects);
         self.workspace.set_folders(folders);
         self.workspace.set_projects(projects);
         self.forget_readers();

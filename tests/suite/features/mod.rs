@@ -3,6 +3,7 @@
 mod changes;
 mod completion;
 mod correct;
+mod finding;
 mod hierarchy;
 mod reading;
 mod references;

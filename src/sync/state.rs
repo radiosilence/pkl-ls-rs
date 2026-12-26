@@ -34,6 +34,8 @@ struct State {
 struct ProjectState {
     /// The path of the `PklProject` file from the folder.
     project_file: PathBuf,
+    /// What that file said.
+    text: String,
     #[serde(flatten)]
     metadata: ProjectMetadata,
     resolved_dependencies: IndexMap<String, ResolvedDependency>,
@@ -67,6 +69,7 @@ pub fn load(folder: &Path) -> Vec<Project> {
         let file = folder.join(project.project_file);
         Some(Project {
             directory: file.is_file().then(|| file.parent())??.to_owned(),
+            text: project.text,
             metadata: project.metadata,
             resolved: project.resolved_dependencies,
         })
@@ -80,6 +83,7 @@ pub(super) fn save(folder: &Path, projects: &[Project]) -> io::Result<()> {
         let directory = project.directory.strip_prefix(folder).ok()?;
         Some(ProjectState {
             project_file: directory.join(PROJECT_FILE),
+            text: project.text.clone(),
             metadata: project.metadata.clone(),
             resolved_dependencies: project.resolved.clone(),
         })

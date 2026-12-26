@@ -75,6 +75,44 @@ fn files_are_looked_at_now_and_then_when_the_editor_does_not() {
     assert_eq!(links[0]["targetSelectionRange"]["start"]["line"], 2);
 }
 
+/// An editor only watches the folders that are open in it.
+#[test]
+fn files_outside_the_folders_are_looked_at_whatever_the_editor_does() {
+    let mut setup = Setup::default();
+    setup.capabilities["workspace"]["didChangeWatchedFiles"] =
+        json!({ "dynamicRegistration": true });
+    let lib = setup.folder.path().join("lib.pkl");
+    std::fs::write(&lib, "bar = 1").unwrap();
+    let mut client = setup.start();
+    let main = client.open("main.pkl", "import \"../lib.pkl\"\n\nfoo = lib.bar");
+    client.at("textDocument/definition", &main, 2, 11);
+    std::fs::write(&lib, "\n\nbar = 1").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    let links = client.at("textDocument/definition", &main, 2, 11);
+    assert_eq!(links[0]["targetSelectionRange"]["start"]["line"], 2);
+}
+
+/// What a request waits for here is the settings. Its position is one in the text as it was.
+#[test]
+fn a_request_that_waited_is_not_answered_for_another_text() {
+    let setup = Setup {
+        settings: Value::Null,
+        ..Setup::default()
+    };
+    let mut client = setup.start();
+    let main = client.open("main.pkl", "foo = 1");
+    let params = json!({
+        "textDocument": { "uri": main },
+        "position": { "line": 0, "character": 0 },
+        "newName": "bar",
+    });
+    let rename = client.send_request("textDocument/rename", params.clone());
+    client.change(&main, json!([{ "text": "other = 2\nfoo = 1" }]));
+    let error = client.answer(rename).unwrap_err();
+    assert_eq!(error["code"], -32801, "{error}");
+    assert!(client.try_request("textDocument/rename", params).is_ok());
+}
+
 #[test]
 fn files_that_no_one_opened_are_searched() {
     let mut client = Setup::default().start();

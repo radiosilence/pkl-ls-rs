@@ -21,6 +21,7 @@ fn serve() {
         let uri = question["uri"].as_str().unwrap_or_default();
         let answer = match code {
             0x28 if uri == format!("{served}:/dog.pkl") => json!({ "contents": DOG }),
+            0x28 if uri.ends_with("/crash.pkl") => std::process::exit(1),
             0x28 => json!({ "error": "there is no such module" }),
             0x2C => json!({ "pathElements": [{ "name": "dog.pkl", "isDirectory": false }] }),
             0x2E if question["scheme"] == *served => json!({ "spec": {
@@ -108,6 +109,16 @@ fn a_reader_that_does_not_work_is_reported() {
         let expected = format!("Invalid external module reader for scheme \"gone\". {expected}");
         assert!(message.starts_with(&expected), "{message}");
     }
+}
+
+#[test]
+fn a_reader_that_crashed_is_started_again_later() {
+    let mut client = start(json!({ "animals": reader("animals") }));
+    let crash = client.open("crash.pkl", "import \"animals:/crash.pkl\"");
+    client.expect_problems(&crash, &["Cannot resolve import."]);
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    let main = client.open("main.pkl", MAIN);
+    client.expect_problems(&main, &[]);
 }
 
 #[test]

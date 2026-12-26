@@ -14,13 +14,13 @@ echo "$@" | tr '\n' ' ' >> "$HOME/calls"
 echo >> "$HOME/calls"
 case "$1" in
   project)
-    shift 2
+    shift 4
     for directory in "$@"; do
       if [ -f "$directory/broken" ]; then echo "It is broken." >&2; exit 1; fi
       cp "$HOME/deps.json" "$directory/PklProject.deps.json"
     done ;;
   eval)
-    shift 5
+    shift 7
     for file in "$@"; do
       own="$(dirname "$file")/metadata.json"
       if [ ! -f "$own" ]; then own="$HOME/metadata.json"; fi
@@ -29,8 +29,8 @@ case "$1" in
     echo "$all" ;;
   download-package)
     if [ -f "$HOME/offline" ]; then echo "No network." >&2; exit 1; fi
-    mkdir -p "$4"
-    cp -R "$HOME/package-2" "$4/" ;;
+    mkdir -p "$6"
+    cp -R "$HOME/package-2" "$6/" ;;
 esac
 "#;
 
@@ -135,12 +135,15 @@ fn a_project_is_synced_when_the_user_agrees_to() {
     assert!(target(&mut client, &main, 1, 12).ends_with("/lib/shared.pkl"));
     let calls = calls(&client);
     let workspace = client.folder.path().join("workspace");
-    assert_eq!(calls[0], format!("project resolve {}", workspace.display()));
+    assert_eq!(
+        calls[0],
+        format!("project resolve --timeout 60 {}", workspace.display())
+    );
     let cache = client.folder.path().join("cache/pkl");
     assert_eq!(
         calls.last().unwrap(),
         &format!(
-            "download-package --no-transitive --cache-dir {} package://example.com/birds@1.2.0::sha256:abc",
+            "download-package --timeout 60 --no-transitive --cache-dir {} package://example.com/birds@1.2.0::sha256:abc",
             cache.display()
         )
     );
@@ -234,6 +237,57 @@ fn a_project_that_changed_can_be_synced_again() {
     assert_eq!(
         offer["params"]["message"],
         "A PklProject file was modified."
+    );
+}
+
+#[test]
+fn a_project_that_changed_meanwhile_is_offered_to_be_synced() {
+    let mut client = setup().start();
+    client.request("pkl/syncProjects", Value::Null);
+    client.write("PklProject", "amends \"pkl:Project\"\n\n");
+    let mut client = client.restart();
+    client.open("main.pkl", MAIN);
+    let offer = client.expect("window/showMessageRequest");
+    assert_eq!(offer["params"]["message"], "Project is out of sync.");
+}
+
+#[test]
+fn a_sync_that_fails_loses_nothing_that_was_known() {
+    let mut client = setup().start();
+    client.request("pkl/syncProjects", Value::Null);
+    let broken = client.write("broken", "");
+    client.write("PklProject", "amends");
+    client.request("pkl/syncProjects", Value::Null);
+    let main = client.open("main.pkl", MAIN);
+    assert!(target(&mut client, &main, 0, 12).ends_with("/Bird.pkl"));
+    client.expect("window/showMessageRequest");
+
+    fs::remove_file(broken).unwrap();
+    let mut client = client.restart();
+    let main = client.open("main.pkl", MAIN);
+    assert!(target(&mut client, &main, 0, 12).ends_with("/Bird.pkl"));
+    client.expect("window/showMessageRequest");
+}
+
+/// Otherwise a host could serve another package than the one that the project was made with.
+#[test]
+fn a_package_of_a_project_is_downloaded_with_its_checksum() {
+    let setup = setup();
+    let offline = setup.folder.path().join("offline");
+    fs::write(&offline, "").unwrap();
+    let mut client = setup.start();
+    client.request("pkl/syncProjects", Value::Null);
+    let main = client.open("main.pkl", MAIN);
+    let position = json!({ "line": 0, "character": 12 });
+    let params = json!({
+        "textDocument": { "uri": main },
+        "range": { "start": position, "end": position },
+        "context": { "diagnostics": [] },
+    });
+    let actions = client.request("textDocument/codeAction", params);
+    assert_eq!(
+        actions[0]["command"]["arguments"],
+        json!(["package://example.com/birds@1.2.0::sha256:abc"])
     );
 }
 

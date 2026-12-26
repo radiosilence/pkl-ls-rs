@@ -4,6 +4,7 @@ mod cli;
 mod state;
 
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -36,8 +37,15 @@ pub struct Synced {
 }
 
 /// Resolves the dependencies of the projects in some directories, downloads them to a cache, and
-/// keeps what is learnt in the workspace's folders.
-pub fn sync(cli: &Cli, folders: &[PathBuf], directories: &[PathBuf], cache: &Path) -> Synced {
+/// keeps what is learnt of the workspace's folders. Of a project that cannot be evaluated, what
+/// was learnt before is kept.
+pub fn sync(
+    cli: &Cli,
+    folders: &[PathBuf],
+    directories: &[PathBuf],
+    before: Vec<Project>,
+    cache: &Path,
+) -> Synced {
     let mut synced = Synced::default();
     match evaluate(cli, directories) {
         Ok(projects) => synced.projects = projects,
@@ -71,6 +79,12 @@ pub fn sync(cli: &Cli, folders: &[PathBuf], directories: &[PathBuf], cache: &Pat
     {
         synced.errors.push(error.into());
     }
+    for project in before {
+        let is_known = |known: &Project| known.directory == project.directory;
+        if directories.contains(&project.directory) && !synced.projects.iter().any(is_known) {
+            synced.projects.push(project);
+        }
+    }
     for folder in folders {
         if let Err(source) = state::save(folder, &synced.projects) {
             let folder = folder.clone();
@@ -84,11 +98,17 @@ fn evaluate(cli: &Cli, directories: &[PathBuf]) -> Result<Vec<Project>, CliError
     if directories.is_empty() {
         return Ok(Vec::new());
     }
-    cli.resolve(directories)?;
     let files: Vec<_> = directories
         .iter()
         .map(|directory| directory.join(PROJECT_FILE))
         .collect();
+    // A file can change while Pkl is at it, and then is not what was evaluated.
+    let texts = files.iter().map(|file| {
+        let text = fs::read_to_string(file).unwrap_or_default();
+        (file.clone(), text)
+    });
+    let mut texts: HashMap<_, _> = texts.collect();
+    cli.resolve(directories)?;
     let described = cli.describe(&files)?;
     Ok(described
         .into_iter()
@@ -98,6 +118,7 @@ fn evaluate(cli: &Cli, directories: &[PathBuf]) -> Result<Vec<Project>, CliError
             };
             let directory = file.parent()?.to_owned();
             Some(Project {
+                text: texts.remove(&file).unwrap_or_default(),
                 resolved: resolved_dependencies(&directory),
                 metadata: it.metadata,
                 directory,

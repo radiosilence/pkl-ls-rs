@@ -27,8 +27,12 @@ impl Workspace {
         let paths = own
             .into_iter()
             .flatten()
-            .chain(self.settings.modulepath.iter().cloned());
+            .chain(self.settings.modulepath.iter().cloned())
+            .collect::<Vec<_>>();
+        // What is yet to be built may turn out to be either.
+        let is_settled = paths.iter().all(|path| path.exists());
         let roots: Rc<[Place]> = paths
+            .into_iter()
             .map(|path| {
                 if path.is_file() && self.archive(&path).is_some() {
                     Place::Archive {
@@ -40,7 +44,9 @@ impl Workspace {
                 }
             })
             .collect();
-        self.modulepaths.borrow_mut().insert(key, roots.clone());
+        if is_settled {
+            self.modulepaths.borrow_mut().insert(key, roots.clone());
+        }
         roots
     }
 

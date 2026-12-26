@@ -1,17 +1,10 @@
 //! Zip archives, which packages and parts of the module path are.
 
-use std::{
-    borrow::Cow,
-    cell::RefCell,
-    collections::BTreeSet,
-    fs::File,
-    io::{BufReader, Read},
-    path::Path,
-};
+use std::{borrow::Cow, cell::RefCell, collections::BTreeSet, fs::File, io::BufReader, path::Path};
 
 use zip::ZipArchive;
 
-use super::package::PackageMetadata;
+use super::{package::PackageMetadata, read_text};
 
 pub struct Archive {
     zip: RefCell<ZipArchive<BufReader<File>>>,
@@ -40,14 +33,7 @@ impl Archive {
     }
 
     pub fn read(&self, path: &str) -> Option<String> {
-        let mut text = String::new();
-        self.zip
-            .borrow_mut()
-            .by_name(path)
-            .ok()?
-            .read_to_string(&mut text)
-            .ok()?;
-        Some(text)
+        read_text(self.zip.borrow_mut().by_name(path).ok()?).ok()
     }
 
     pub fn has_file(&self, path: &str) -> bool {

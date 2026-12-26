@@ -140,6 +140,7 @@ impl Editor {
     pub fn sync(&mut self, directory: &str, metadata: ProjectMetadata) {
         let directory = self.folder().join(directory);
         self.workspace.set_projects([Project {
+            text: String::new(),
             directory,
             metadata,
             resolved: IndexMap::new(),

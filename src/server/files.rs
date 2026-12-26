@@ -1,6 +1,9 @@
 //! The files of a workspace that no one has open.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use lsp_types::{
     DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions, FileChangeType,
@@ -59,15 +62,25 @@ impl Server {
         self.change_everything();
     }
 
-    /// Reads files again that changed, for an editor that does not tell when they do.
+    /// Reads files again that changed without the editor telling of it. One that watches files
+    /// only does so for modules in the workspace's folders.
     pub(super) fn refresh_unwatched(&mut self) {
         let is_recent = self.refreshed.is_some_and(|it| it.elapsed() < PATIENCE);
-        if self.abilities.watches_files || is_recent {
+        if is_recent {
             return;
         }
         self.refreshed = Some(Instant::now());
-        self.found = None;
-        if self.workspace.refresh_written() {
+        let watches = self.abilities.watches_files;
+        if !watches {
+            self.found = None;
+        }
+        let folders = self.workspace.folders().to_vec();
+        let is_watched = |path: &Path| {
+            let is_module = path.extension().is_some_and(|it| it == "pkl")
+                || path.file_name().is_some_and(|it| it == PROJECT_FILE);
+            watches && is_module && folders.iter().any(|folder| path.starts_with(folder))
+        };
+        if self.workspace.refresh_written(is_watched) {
             self.change_everything();
         }
     }

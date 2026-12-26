@@ -80,7 +80,7 @@ impl Server {
             }
             Cancel::METHOD => {
                 let id: RequestId = serde_json::from_value(params["id"].clone())?;
-                if let Some(at) = self.waiting.iter().position(|request| request.id == id) {
+                if let Some(at) = self.waiting.iter().position(|it| it.request.id == id) {
                     self.waiting.remove(at);
                     let message = "The request was cancelled.".to_owned();
                     self.outbox

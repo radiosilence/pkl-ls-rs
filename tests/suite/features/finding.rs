@@ -1,0 +1,90 @@
+//! Which module a URI leads to, as files come and go.
+
+use std::{
+    fs,
+    time::{Duration, SystemTime},
+};
+
+use lsp_types::Url;
+use pkl_ls::workspace::Place;
+
+use crate::editor::Editor;
+
+/// The text of the module that `uri` leads to from `main.pkl`.
+fn text(editor: &Editor, uri: &str) -> Option<String> {
+    let request = editor.request();
+    let project = editor.workspace.project_of(&request.file.place);
+    let place = editor.workspace.locate(uri, request.file, project)?;
+    Some(editor.workspace.module(&place)?.text().to_owned())
+}
+
+#[test]
+fn an_archive_that_is_built_again_is_read_again() {
+    let mut editor = Editor::with("");
+    editor.archive("lib.jar", &[("a.pkl", "x = 1")]);
+    editor.set_modulepath(&["lib.jar"]);
+    assert_eq!(text(&editor, "modulepath:/a.pkl").unwrap(), "x = 1");
+    assert_eq!(text(&editor, "modulepath:/b.pkl"), None);
+
+    let path = editor.archive("lib.jar", &[("a.pkl", "x = 2"), ("b.pkl", "y = 1")]);
+    let later = SystemTime::now() + Duration::from_secs(1);
+    let archive = fs::File::options().write(true).open(path).unwrap();
+    archive.set_modified(later).unwrap();
+    assert!(editor.workspace.refresh_written(|_| false));
+    assert_eq!(text(&editor, "modulepath:/a.pkl").unwrap(), "x = 2");
+    assert_eq!(text(&editor, "modulepath:/b.pkl").unwrap(), "y = 1");
+    assert!(!editor.workspace.refresh_written(|_| false));
+}
+
+#[test]
+fn a_part_of_the_module_path_can_be_built_later() {
+    let mut editor = Editor::with("");
+    editor.set_modulepath(&["build", "lib.jar"]);
+    assert_eq!(text(&editor, "modulepath:/a.pkl"), None);
+    fs::create_dir(editor.folder().join("build")).unwrap();
+    fs::write(editor.folder().join("build/a.pkl"), "x = 1").unwrap();
+    editor.archive("lib.jar", &[("b.pkl", "y = 1")]);
+    assert_eq!(text(&editor, "modulepath:/a.pkl").unwrap(), "x = 1");
+    assert_eq!(text(&editor, "modulepath:/b.pkl").unwrap(), "y = 1");
+}
+
+#[test]
+fn a_file_uri_leads_to_the_disk_from_the_module_path_too() {
+    let mut editor = Editor::empty();
+    editor.set_modulepath(&["lib"]);
+    let target = editor.write("other/b.pkl", "x = 1");
+    editor.write("lib/a.pkl", "");
+    let uri = Url::from_file_path(target).unwrap();
+    assert_eq!(text(&editor, uri.as_str()).unwrap(), "x = 1");
+    assert_eq!(text(&editor, "file:other/b.pkl"), None);
+}
+
+#[test]
+fn an_archive_of_a_project_has_the_module_path_of_that_project() {
+    let mut editor = Editor::empty();
+    editor.archive("lib.jar", &[("Foo.pkl", ""), ("Bar.pkl", "")]);
+    fs::write(editor.folder().join("PklProject"), "").unwrap();
+    editor.write("main.pkl", "");
+    let metadata = serde_json::json!({
+        "declaredDependencies": {},
+        "evaluatorSettings": { "modulePath": ["lib.jar"] },
+    });
+    editor.sync("", serde_json::from_value(metadata).unwrap());
+    let main = editor.request().file;
+    let project = editor.workspace.project_of(&main.place);
+    let locate = |uri, from| editor.workspace.locate(uri, from, project);
+    let foo = locate("modulepath:/Foo.pkl", main).unwrap();
+    let foo = editor.workspace.module(&foo).unwrap();
+    let bar = locate("modulepath:/Bar.pkl", foo);
+    assert!(matches!(bar, Some(Place::Archive { entry, .. }) if entry == "Bar.pkl"));
+}
+
+/// What is no regular file may never end, or never begin.
+#[cfg(unix)]
+#[test]
+fn a_device_is_no_module() {
+    let editor = Editor::with("");
+    std::os::unix::fs::symlink("/dev/zero", editor.folder().join("zero.pkl")).unwrap();
+    assert_eq!(text(&editor, "zero.pkl"), None);
+    assert_eq!(text(&editor, "/dev/zero"), None);
+}

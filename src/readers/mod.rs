@@ -9,6 +9,7 @@ mod process;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
 use rustc_hash::FxHashMap;
@@ -17,6 +18,10 @@ use thiserror::Error;
 use crate::workspace::{Element, ReaderCommand, ReaderKind, Spec};
 use message::{Answer, Question};
 use process::Process;
+
+/// How long a reader that failed is left alone, so that not everything that waits for it does so
+/// in vain.
+const REST: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ReaderError {
@@ -42,8 +47,8 @@ pub struct Readers {
 
 #[derive(Default)]
 struct Running {
-    /// Why it does not work, if it was tried. It is not tried again.
-    process: Option<Result<Process, ReaderError>>,
+    /// The process, or when it failed and why.
+    process: Option<Result<Process, (Instant, ReaderError)>>,
     specs: FxHashMap<(ReaderKind, String), Option<Spec>>,
 }
 
@@ -53,10 +58,18 @@ impl Running {
         command: &ReaderCommand,
         question: &Question<'_>,
     ) -> Result<Answer, ReaderError> {
-        let process = self.process.get_or_insert_with(|| Process::start(command));
+        let has_rested =
+            matches!(&self.process, Some(Err((failed, _))) if failed.elapsed() >= REST);
+        if has_rested {
+            self.process = None;
+        }
+        let failed = |error| (Instant::now(), error);
+        let process = self
+            .process
+            .get_or_insert_with(|| Process::start(command).map_err(failed));
         let answer = match process {
             Ok(process) => process.ask(question),
-            Err(error) => return Err(error.clone()),
+            Err((_, error)) => return Err(error.clone()),
         };
         match answer {
             Ok(Answer {
@@ -64,7 +77,7 @@ impl Running {
             }) => Err(ReaderError::Refused(error)),
             Ok(answer) => Ok(answer),
             Err(error) => {
-                *process = Err(error.clone());
+                *process = Err(failed(error.clone()));
                 Err(error)
             }
         }

@@ -1,7 +1,6 @@
 //! What takes too long to wait for, done on threads that tell of it when they are done.
 
 use std::{
-    io::Read,
     path::PathBuf,
     sync::{Arc, LazyLock},
     time::Duration,
@@ -12,24 +11,31 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use crate::{
     readers::{ReaderError, Readers},
     sync::{Cli, CliError, Synced, sync},
-    workspace::{Delivery, Found, PackageUri, Place, ReaderCommand, Uri, Want, discover},
+    workspace::{
+        Delivery, Found, PackageUri, Place, Project, ReaderCommand, Uri, Want, discover, read_text,
+    },
 };
 
 /// How long a module from the web can take.
 const TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The size from which something from the web is taken not to be a module.
-const MAX_SIZE: u64 = 16 << 20;
 
 /// How many modules are got at the same time.
 const WORKERS: usize = 8;
 
 /// What became of a job.
 pub enum Event {
-    /// Something that was wanted, or `None` if by now it would be from a reader of the past.
-    Fetched(Option<Delivery>),
+    /// Something that was wanted, or `None` if the reader that has it was stopped.
+    Fetched(Option<Delivery>, Origin),
     Downloaded(PackageUri, Result<(), CliError>),
     Synced(Synced),
+}
+
+/// Where something came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Web,
+    /// The external readers that ran after they had been stopped this often.
+    Readers(u64),
 }
 
 type Fetch = Box<dyn FnOnce() -> Event + Send>;
@@ -42,6 +48,8 @@ pub struct Jobs {
     queue: Receiver<Fetch>,
     workers: usize,
     readers: Arc<Readers>,
+    /// How often the readers were stopped.
+    stops: u64,
 }
 
 impl Jobs {
@@ -55,6 +63,7 @@ impl Jobs {
             queue,
             workers: 0,
             readers: Arc::default(),
+            stops: 0,
         }
     }
 
@@ -68,13 +77,13 @@ impl Jobs {
     /// Gets something for the workspace. What is wanted of a reader needs the command to start it.
     pub fn fetch(&mut self, want: Want, command: Option<ReaderCommand>) {
         let readers = Arc::downgrade(&self.readers);
+        let origin = Origin::Readers(self.stops);
         let fetch = Box::new(move || {
             let Some(command) = command else {
-                return Event::Fetched(Some(fetch_from_web(want)));
+                return Event::Fetched(Some(fetch_from_web(want)), Origin::Web);
             };
             let delivery = readers.upgrade().map(|it| ask_reader(&it, &command, want));
-            // What a reader said that was stopped meanwhile says nothing about the next one.
-            Event::Fetched(delivery.filter(|_| readers.strong_count() > 0))
+            Event::Fetched(delivery, origin)
         });
         if self.fetches.send(fetch).is_ok() && self.workers < WORKERS {
             self.workers += 1;
@@ -91,9 +100,16 @@ impl Jobs {
 
     /// Stops all external readers. Those needed from here on are started anew.
     pub fn stop_readers(&mut self) {
+        self.stops += 1;
         let old = std::mem::take(&mut self.readers);
         // It takes a moment for them to stop.
         spawn("stop readers", move || drop(old));
+    }
+
+    /// Whether something counts. What a reader said that was stopped since says nothing about the
+    /// next one.
+    pub fn is_current(&self, origin: Origin) -> bool {
+        origin == Origin::Web || origin == Origin::Readers(self.stops)
     }
 
     pub fn download(&self, cli: Cli, package: PackageUri, cache: PathBuf) {
@@ -103,10 +119,18 @@ impl Jobs {
         });
     }
 
-    pub fn sync(&self, cli: Cli, folders: Vec<PathBuf>, excluded: Arc<[String]>, cache: PathBuf) {
+    /// Syncs the projects in some folders, of which those in `before` were synced already.
+    pub fn sync(
+        &self,
+        cli: Cli,
+        folders: Vec<PathBuf>,
+        excluded: Arc<[String]>,
+        before: Vec<Project>,
+        cache: PathBuf,
+    ) {
         self.start("sync", move || {
             let Found { projects, .. } = discover(&folders, &excluded);
-            Event::Synced(sync(&cli, &folders, &projects, &cache))
+            Event::Synced(sync(&cli, &folders, &projects, before, &cache))
         });
     }
 }
@@ -170,8 +194,5 @@ fn fetch(uri: &Uri) -> anyhow::Result<String> {
     });
     let client = CLIENT.as_ref()?;
     let response = client.get(uri.to_string()).send()?.error_for_status()?;
-    let mut text = String::new();
-    let size = response.take(MAX_SIZE).read_to_string(&mut text)?;
-    anyhow::ensure!((size as u64) < MAX_SIZE, "it is too large");
-    Ok(text)
+    Ok(read_text(response)?)
 }

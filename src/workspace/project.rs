@@ -17,6 +17,8 @@ pub const PROJECT_FILE: &str = "PklProject";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
     pub directory: PathBuf,
+    /// What its `PklProject` file said when it was evaluated.
+    pub text: String,
     pub metadata: ProjectMetadata,
     /// What the dependencies resolved to, from `PklProject.deps.json`.
     pub resolved: IndexMap<String, ResolvedDependency>,
@@ -75,10 +77,11 @@ impl Project {
     /// What a version of a package resolved to.
     fn resolved(&self, package: &PackageUri) -> Option<Dependency> {
         let package = package.to_string();
-        let (_, resolved) = self
-            .resolved
-            .iter()
-            .find(|(key, _)| package.starts_with(*key))?;
+        let (_, resolved) = self.resolved.iter().find(|(key, _)| {
+            // A key ends in the major version.
+            let rest = package.strip_prefix(key.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })?;
         match resolved {
             ResolvedDependency::Local { uri, path } => {
                 let directory = self.directory.join(path);
@@ -87,8 +90,8 @@ impl Project {
                     directory: Some(directory),
                 })
             }
-            ResolvedDependency::Remote { uri, .. } => Some(Dependency {
-                uri: uri.clone(),
+            ResolvedDependency::Remote { uri, checksums } => Some(Dependency {
+                uri: uri.with_sha256(checksums.as_ref().map(|it| it.sha256.clone())),
                 directory: None,
             }),
         }
@@ -167,5 +170,39 @@ impl Workspace {
             Some(directory) => Some(Place::disk(directory)),
             None => self.package_root(&dependency.uri),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dependency_resolves_within_its_major_version() {
+        let project = Project {
+            directory: PathBuf::new(),
+            text: String::new(),
+            metadata: serde_json::from_value(serde_json::json!({
+                "declaredDependencies": { "birds": "package://example.com/birds@12.0.0" },
+            }))
+            .unwrap(),
+            resolved: serde_json::from_value(serde_json::json!({
+                "package://example.com/birds@1": {
+                    "type": "remote",
+                    "uri": "projectpackage://example.com/birds@1.2.0",
+                    "checksums": { "sha256": "abc" },
+                },
+                "package://example.com/birds@12": {
+                    "type": "remote",
+                    "uri": "projectpackage://example.com/birds@12.0.3",
+                    "checksums": { "sha256": "def" },
+                },
+            }))
+            .unwrap(),
+        };
+        assert_eq!(
+            project.dependencies()["birds"].uri.with_checksum(),
+            "package://example.com/birds@12.0.3::sha256:def"
+        );
     }
 }

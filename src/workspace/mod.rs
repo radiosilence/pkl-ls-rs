@@ -15,6 +15,7 @@ mod place;
 mod project;
 mod reader;
 mod settings;
+mod source;
 mod stdlib;
 mod uri;
 mod version;
@@ -45,14 +46,13 @@ pub use project::{
 };
 pub use reader::{Element, Reader, ReaderKind, Spec};
 pub use settings::Settings;
+use source::Source;
+pub use source::read_text;
 use uri::normalize_path;
 pub use uri::{Uri, split_scheme};
 pub use version::Version;
 use wanted::Progress;
 pub use wanted::{Delivery, Want};
-
-/// Fewer files than this are not worth a thread.
-const MIN_SHARE: usize = 16;
 
 /// The stack of a thread that parses, which needs more the deeper a module is nested.
 pub const PARSER_STACK: usize = 16 << 20;
@@ -60,8 +60,7 @@ pub const PARSER_STACK: usize = 16 << 20;
 pub struct Workspace {
     files: FrozenVec<Box<File>>,
     by_place: RefCell<FxHashMap<Place, FileId>>,
-    /// `None` for what is no archive.
-    archives: FrozenMap<PathBuf, Box<Option<Archive>>>,
+    archives: FrozenMap<PathBuf, Box<Opened>>,
     /// The folders open in the editor.
     folders: Vec<PathBuf>,
     settings: Settings,
@@ -78,34 +77,15 @@ pub struct Workspace {
     specs: FxHashMap<Reader, Result<Spec, String>>,
     /// The roots that `modulepath:` URIs are looked up in, by project.
     modulepaths: RefCell<FxHashMap<Option<PathBuf>, Rc<[Place]>>>,
+    /// What patterns match from a directory.
+    globs: RefCell<FxHashMap<(Place, String), Matches>>,
 }
 
-/// What a file is made from.
-struct Source {
-    tree: Tree,
+/// A file that was tried as an archive.
+struct Opened {
     written: Option<SystemTime>,
-}
-
-impl Source {
-    fn parse(text: impl Into<Box<str>>) -> Self {
-        Self {
-            tree: Tree::parse(text),
-            written: None,
-        }
-    }
-
-    fn read(path: &Path) -> Option<Self> {
-        // The time is from before the text is, so that a change in between is not missed.
-        let written = modified(path);
-        Some(Self {
-            written,
-            ..Self::parse(fs::read_to_string(path).ok()?)
-        })
-    }
-}
-
-fn modified(path: &Path) -> Option<SystemTime> {
-    path.metadata().and_then(|it| it.modified()).ok()
+    /// `None` for what is no archive.
+    archive: Option<Archive>,
 }
 
 impl Default for Workspace {
@@ -130,6 +110,7 @@ impl Workspace {
             listings: FxHashMap::default(),
             specs: FxHashMap::default(),
             modulepaths: RefCell::default(),
+            globs: RefCell::default(),
         }
     }
 
@@ -221,65 +202,16 @@ impl Workspace {
                 *self.files.as_mut()[id.0 as usize] = file;
             }
             None => {
+                self.forget_paths();
                 self.add(place, source, Some(version));
             }
         }
     }
 
-    /// Reads any number of files, those that are known already aside.
-    pub fn load(&mut self, paths: &[PathBuf]) {
-        let known = self.by_place.get_mut();
-        let new: Vec<_> = paths
-            .iter()
-            .map(|path| Place::disk(path))
-            .filter(|place| !known.contains_key(place))
-            .collect();
-        let threads = std::thread::available_parallelism().map_or(1, usize::from);
-        let sources: Vec<_> = std::thread::scope(|scope| {
-            let share = new.len().div_ceil(threads).max(MIN_SHARE);
-            let shares = new.chunks(share).map(|places| {
-                let read = move || {
-                    let sources = places.iter().map(|place| match place {
-                        Place::Disk(path) => Source::read(path),
-                        _ => None,
-                    });
-                    sources.collect::<Vec<_>>()
-                };
-                std::thread::Builder::new()
-                    .stack_size(PARSER_STACK)
-                    .spawn_scoped(scope, read)
-            });
-            // Threads are started before the first is waited for.
-            let shares: Vec<_> = shares.collect();
-            shares
-                .into_iter()
-                .flat_map(|share| share.ok().and_then(|it| it.join().ok()).unwrap_or_default())
-                .collect()
-        });
-        for (place, source) in new.into_iter().zip(sources) {
-            if let Some(source) = source {
-                self.add(place, source, None);
-            }
-        }
-    }
-
-    /// Forgets the files that were written to since they were read, and says if there were any.
-    pub fn refresh_written(&mut self) -> bool {
-        let files = self.files();
-        let written = files.iter().filter(|file| match &file.place {
-            Place::Disk(path) if file.version.is_none() => modified(path) != file.written,
-            _ => false,
-        });
-        let places: Vec<_> = written.map(|file| file.place.clone()).collect();
-        for place in &places {
-            self.refresh(place);
-        }
-        !places.is_empty()
-    }
-
     /// Forgets what was read from a place, because it may have changed. What an
     /// editor has open is not read from anywhere.
     pub fn refresh(&mut self, place: &Place) {
+        self.forget_paths();
         let Some(id) = self.by_place.get_mut().get(place).copied() else {
             return;
         };
@@ -317,7 +249,18 @@ impl Workspace {
 
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
+        self.forget_paths();
+    }
+
+    /// Forgets which paths lead to something, because that may have changed.
+    fn forget_paths(&mut self) {
         self.modulepaths.get_mut().clear();
+        self.globs.get_mut().clear();
+    }
+
+    /// The project in a directory, if it was synced.
+    pub fn project(&self, directory: &Path) -> Option<&Project> {
+        self.projects.get(directory)
     }
 
     pub fn projects(&self) -> impl Iterator<Item = &Project> {
@@ -327,7 +270,7 @@ impl Workspace {
     pub fn set_projects(&mut self, projects: impl IntoIterator<Item = Project>) {
         let by_directory = |project: Project| (project.directory.clone(), project);
         self.projects = projects.into_iter().map(by_directory).collect();
-        self.modulepaths.get_mut().clear();
+        self.forget_paths();
     }
 
     // Directories.
@@ -426,12 +369,16 @@ impl Workspace {
     }
 
     fn archive(&self, path: &Path) -> Option<&Archive> {
-        let archive = match self.archives.get(path) {
-            Some(archive) => archive,
-            None => self
-                .archives
-                .insert(path.to_owned(), Box::new(Archive::open(path))),
+        let opened = match self.archives.get(path) {
+            Some(opened) => opened,
+            None => {
+                let opened = Opened {
+                    written: source::modified(path),
+                    archive: Archive::open(path),
+                };
+                self.archives.insert(path.to_owned(), Box::new(opened))
+            }
         };
-        archive.as_ref()
+        opened.archive.as_ref()
     }
 }

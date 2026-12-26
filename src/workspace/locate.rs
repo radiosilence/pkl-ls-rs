@@ -1,7 +1,8 @@
 //! From the URI in an import to the module it names.
 
 use super::{
-    Dependency, File, Matches, PackageUri, Place, Project, Reader, Uri, Workspace, place::relative,
+    Dependency, File, Matches, PackageUri, Place, Project, Reader, Uri, Workspace,
+    place::{is_elsewhere, relative},
     split_scheme,
 };
 
@@ -22,8 +23,10 @@ impl Workspace {
             "pkl" => Some(self.stdlib(&parsed.path)),
             "https" => Some(Place::Https(parsed)),
             // Only a local module can name others on this machine.
-            "file" => match &from.place {
-                Place::Disk(_) => self.resolve(&from.place.parent()?, &parsed.decoded_path()),
+            "file" if !parsed.is_opaque() => match (&from.place, Place::from_uri(uri)) {
+                (Place::Disk(from), Place::Disk(path)) if !is_elsewhere(from, &path) => {
+                    Some(Place::Disk(path)).filter(|place| self.exists(place))
+                }
                 _ => None,
             },
             "package" => {
@@ -33,7 +36,8 @@ impl Workspace {
                 self.resolve(&self.package_root(&PackageUri::parse(uri)?)?, &path)
             }
             "modulepath" => {
-                self.resolve_on_modulepath(&parsed.decoded_path(), self.project_of(&from.place))
+                let project = self.project_of(&from.place).or(project);
+                self.resolve_on_modulepath(&parsed.decoded_path(), project)
             }
             scheme => {
                 let reader = self.reader_from(scheme, from, project)?;
@@ -175,7 +179,10 @@ impl Workspace {
             "modulepath" => {
                 let path = rest.strip_prefix('/')?;
                 let mut matches = Matches::default();
-                for root in self.modulepath(self.project_of(&from.place)).iter() {
+                for root in self
+                    .modulepath(self.project_of(&from.place).or(project))
+                    .iter()
+                {
                     let found = self.glob(root, path);
                     matches.exceeded |= found.exceeded;
                     matches.places.extend(found.places);

@@ -7,11 +7,12 @@ use super::{Place, Workspace};
 /// As many modules as are looked at for one pattern.
 pub const MAX_MATCHES: usize = 300;
 
-/// How many directories are listed for one pattern, so that `**/*/../**` ends.
-const MAX_LISTINGS: usize = 16_384;
+/// How many files and directories are looked at for one pattern, so that `**/*/../**` ends and
+/// `/**` does not go through the whole disk.
+const MAX_VISITS: usize = 16_384;
 
 /// What a pattern matches.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Matches {
     pub places: Vec<Place>,
     /// Whether there are more than [`MAX_MATCHES`].
@@ -21,9 +22,13 @@ pub struct Matches {
 impl Workspace {
     /// Finds what a pattern matches from a directory, or from the root if it begins with a slash.
     pub(super) fn glob(&self, directory: &Place, pattern: &str) -> Matches {
+        let key = (directory.clone(), pattern.to_owned());
+        if let Some(matches) = self.globs.borrow().get(&key) {
+            return matches.clone();
+        }
         let mut search = Search {
             workspace: self,
-            listings: 0,
+            visits: 0,
             matches: Matches::default(),
         };
         if pattern.is_empty() {
@@ -31,6 +36,10 @@ impl Workspace {
         } else {
             let parts: Vec<_> = pattern.split('/').collect();
             search.expand(directory, &parts);
+        }
+        // What an external reader has may still be on its way.
+        if !matches!(directory, Place::External { .. }) {
+            self.globs.borrow_mut().insert(key, search.matches.clone());
         }
         search.matches
     }
@@ -52,7 +61,7 @@ impl Workspace {
 
 struct Search<'w> {
     workspace: &'w Workspace,
-    listings: usize,
+    visits: usize,
     matches: Matches,
 }
 
@@ -103,11 +112,15 @@ impl Search<'_> {
         deep: bool,
         found: &mut Vec<Place>,
     ) {
-        self.listings += 1;
-        if self.listings > MAX_LISTINGS {
+        self.visits += 1;
+        if self.visits > MAX_VISITS {
             return;
         }
         for child in self.workspace.children(directory) {
+            self.visits += 1;
+            if self.visits > MAX_VISITS {
+                return;
+            }
             let path = format!("{path}{}", child.name());
             if regex.is_match(&path) {
                 found.push(child.clone());
