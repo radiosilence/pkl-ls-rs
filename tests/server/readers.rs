@@ -114,8 +114,12 @@ fn a_reader_that_does_not_work_is_reported() {
 #[test]
 fn a_reader_that_crashed_is_started_again_later() {
     let mut client = start(json!({ "animals": reader("animals") }));
-    let crash = client.open("crash.pkl", "import \"animals:/crash.pkl\"");
+    let crash = client.open("crash.pkl", "foo = import(\"animals:/crash.pkl\")");
     client.expect_problems(&crash, &["Cannot resolve import."]);
+    client.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": crash } }),
+    );
     std::thread::sleep(std::time::Duration::from_millis(2100));
     let main = client.open("main.pkl", MAIN);
     client.expect_problems(&main, &[]);
