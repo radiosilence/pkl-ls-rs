@@ -16,6 +16,7 @@ name = "pkl_ls"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4.6"
 crossbeam-channel = "0.5"
 # Append-only maps, so a module read while answering a request can be borrowed for the rest of it.
 elsa = "1"

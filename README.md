@@ -185,6 +185,14 @@ Both take files and directories, and leave out what git ignores. They exit with 
 
 `pkls fmt` writes what `pkl format` does, and `pkls fmt -` formats standard input.
 
+Homebrew installs completions for bash, zsh and fish. Otherwise the program prints them, for PowerShell and Elvish too:
+
+```sh
+pkls completions zsh > ~/.zfunc/_pkls    # with ~/.zfunc on $fpath
+pkls completions bash > ~/.local/share/bash-completion/completions/pkls
+pkls completions fish > ~/.config/fish/completions/pkls.fish
+```
+
 ## Settings
 
 | Setting | |
