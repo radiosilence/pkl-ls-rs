@@ -148,7 +148,7 @@ impl Server {
 }
 
 /// A setting, or `None` if it is not set or not what it should be.
-fn read<T: DeserializeOwned>(section: &str, value: impl Fn(&str) -> Option<Value>) -> Option<T> {
+fn read<T: DeserializeOwned>(section: &str, value: &impl Fn(&str) -> Option<Value>) -> Option<T> {
     serde_json::from_value(value(section)?)
         .inspect_err(|error| tracing::warn!("{section} cannot be read: {error}"))
         .ok()
