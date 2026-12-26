@@ -1,0 +1,131 @@
+//! Pkl's own command, for what only an evaluator can tell.
+
+use std::{
+    env,
+    ffi::OsStr,
+    io,
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus, Stdio},
+};
+
+use thiserror::Error;
+
+use crate::workspace::{PackageUri, ProjectMetadata};
+
+/// Evaluates to what [`ProjectMetadata`] has. Of the settings it names those that are needed, as
+/// there are some that cannot be JSON.
+const METADATA: &str = r#"
+let (settings = (it) -> if (it == null) null else new Dynamic {
+  modulePath = it.getPropertyOrNull("modulePath")
+  externalModuleReaders = it.getPropertyOrNull("externalModuleReaders")
+  externalResourceReaders = it.getPropertyOrNull("externalResourceReaders")
+})
+new JsonRenderer { omitNullProperties = false }.renderValue(new Dynamic {
+  packageName = module.package?.name
+  packageUri = module.package?.uri
+  declaredDependencies = module.dependencies.toMap().mapValues((_, it) ->
+    if (it is RemoteDependency) it.uri else it.package.uri
+  )
+  evaluatorSettings = settings.apply(module.evaluatorSettings)
+  resolvedEvaluatorSettings =
+    settings.apply(module.getPropertyOrNull("resolvedEvaluatorSettings"))
+})
+"#;
+
+#[derive(Debug, Error)]
+pub enum CliError {
+    #[error("Could not run `{}`: {source}", path.display())]
+    Start { path: PathBuf, source: io::Error },
+    #[error("`pkl {command}` failed ({status}).\n{}", stderr.trim())]
+    Failed {
+        command: &'static str,
+        status: ExitStatus,
+        stderr: String,
+    },
+    #[error("Pkl described its projects in a way that cannot be read: {0}")]
+    Answer(#[from] serde_json::Error),
+}
+
+#[derive(Clone, Debug)]
+pub struct Cli {
+    path: PathBuf,
+}
+
+impl Cli {
+    pub fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+        }
+    }
+
+    /// The `pkl` that a shell would run.
+    pub fn on_path() -> Option<PathBuf> {
+        let name = format!("pkl{}", env::consts::EXE_SUFFIX);
+        env::split_paths(&env::var_os("PATH")?)
+            .map(|directory| directory.join(&name))
+            .find(|path| is_executable(path))
+    }
+
+    fn run<S: AsRef<OsStr>>(
+        &self,
+        command: &'static str,
+        arguments: impl IntoIterator<Item = S>,
+    ) -> Result<String, CliError> {
+        tracing::debug!(command, "running pkl");
+        let output = Command::new(&self.path)
+            .args(command.split(' '))
+            .args(arguments)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|source| CliError::Start {
+                path: self.path.clone(),
+                source,
+            })?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        }
+        Err(CliError::Failed {
+            command,
+            status: output.status,
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    }
+
+    /// Writes down which versions the dependencies of some projects come to.
+    pub fn resolve(&self, directories: &[PathBuf]) -> Result<(), CliError> {
+        self.run("project resolve", directories).map(drop)
+    }
+
+    /// Evaluates `PklProject` files, in their order.
+    pub fn metadata(&self, files: &[PathBuf]) -> Result<Vec<ProjectMetadata>, CliError> {
+        let options = ["-x", METADATA, "--module-output-separator", ","].map(OsStr::new);
+        let files = files.iter().map(|file| file.as_os_str());
+        let answer = self.run("eval", options.into_iter().chain(files))?;
+        Ok(serde_json::from_str(&format!("[{answer}]"))?)
+    }
+
+    /// Downloads packages to a cache, without what they depend on.
+    pub fn download(&self, packages: &[PackageUri], cache: &Path) -> Result<(), CliError> {
+        let options = [
+            "--no-transitive".as_ref(),
+            "--cache-dir".as_ref(),
+            cache.as_os_str(),
+        ];
+        let packages: Vec<_> = packages.iter().map(PackageUri::with_checksum).collect();
+        let packages = packages.iter().map(OsStr::new);
+        self.run("download-package", options.into_iter().chain(packages))
+            .map(drop)
+    }
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}

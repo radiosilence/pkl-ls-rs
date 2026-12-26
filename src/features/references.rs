@@ -5,7 +5,7 @@ use std::ops::Range;
 use lsp_types::{DocumentHighlight, DocumentHighlightKind, Location, Position};
 use memchr::memmem;
 
-use super::{Request, Subject, Target, subject::documented, url};
+use super::{Request, Subject, Target, subject::documented};
 use crate::{
     analysis::Element,
     syntax::{DocComment, Kind, Node, unescape_identifier},
@@ -40,8 +40,7 @@ pub(super) struct Search<'r, 'a> {
 }
 
 impl<'a> Request<'a> {
-    /// Every mention of what a caret is on, in the modules of the workspace that share its
-    /// project. The module asked about has to be one of `files`.
+    /// Every mention of what a caret is on in `files`, which has to have the module asked about.
     pub fn references(
         &self,
         position: Position,
@@ -57,7 +56,7 @@ impl<'a> Request<'a> {
             .filter(|mention| includes_definition || mention.role != Role::Definition)
             .filter_map(|mention| {
                 Some(Location {
-                    uri: url(mention.file)?,
+                    uri: self.client.url(mention.file)?,
                     range: self.range(mention.file, mention.range),
                 })
             })
@@ -131,7 +130,17 @@ impl<'a> Search<'_, 'a> {
         if self.is_local() {
             return self.in_file(self.request.analysis.file(self.definition));
         }
-        files.iter().flat_map(|file| self.in_file(file)).collect()
+        let mut mentions = Vec::new();
+        for (request, files) in self.request.by_project(files) {
+            // The same name can stand for something else in a project with other dependencies.
+            let search = Search {
+                request: &request,
+                definition: self.definition,
+                name: self.name.clone(),
+            };
+            mentions.extend(files.iter().flat_map(|file| search.in_file(file)));
+        }
+        mentions
     }
 
     pub fn in_file(&self, file: &'a File) -> Vec<Mention<'a>> {

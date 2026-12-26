@@ -58,7 +58,10 @@ impl<'a> Request<'a> {
         let file = self.analysis.file(definition);
         let position = file.position(name_range(definition).start, self.client.encoding);
         let (line, column) = (position.line + 1, position.character + 1);
-        let uri = file.place.lsp_uri();
+        let uri = match self.client.url(file) {
+            Some(url) => url.into(),
+            None => file.place.lsp_uri(),
+        };
         if self.client.opens_files_by_command {
             let arguments = serde_json::json!([uri, line, column]).to_string();
             let arguments = utf8_percent_encode(&arguments, NON_ALPHANUMERIC);

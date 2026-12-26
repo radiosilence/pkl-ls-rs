@@ -2,7 +2,7 @@
 
 use lsp_types::DocumentLink;
 
-use super::{Request, url};
+use super::Request;
 
 impl<'a> Request<'a> {
     /// The URI of each import, and each `extends` and `amends` clause, whose module is known.
@@ -16,7 +16,7 @@ impl<'a> Request<'a> {
                 let string = node.module_uri()?;
                 Some(DocumentLink {
                     range: self.range(self.file, string.string_contents()),
-                    target: Some(url(self.analysis.file(module))?),
+                    target: Some(self.client.url(self.analysis.file(module))?),
                     tooltip: None,
                     data: None,
                 })

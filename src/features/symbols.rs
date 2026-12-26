@@ -2,11 +2,11 @@
 
 use lsp_types::{DocumentSymbol, Location, SymbolInformation, SymbolKind, SymbolTag};
 
-use super::{Request, name_range, url};
+use super::{Client, Request, name_range};
 use crate::{
     analysis::Analysis,
     render,
-    syntax::{Encoding, Kind, Node},
+    syntax::{Kind, Node},
     workspace::{File, Workspace},
 };
 
@@ -117,13 +117,13 @@ impl<'a> Request<'a> {
 #[expect(deprecated, reason = "the field has to be given")]
 pub fn workspace_symbols(
     workspace: &Workspace,
+    client: &Client,
     files: &[&File],
     query: &str,
-    encoding: Encoding,
 ) -> Vec<SymbolInformation> {
     let mut symbols = Vec::new();
     for file in files {
-        let Some(uri) = url(file) else {
+        let Some(uri) = client.url(file) else {
             continue;
         };
         let analysis = Analysis::new(workspace, file);
@@ -132,6 +132,9 @@ pub fn workspace_symbols(
             let own = member.members().filter(move |_| member.is(Kind::Class));
             [member].into_iter().chain(own)
         });
+        // A property that is only given a value is defined elsewhere.
+        let members = members
+            .filter(|member| !member.kind().is_property() || analysis.is_definition(*member));
         for definition in [module].into_iter().chain(members) {
             let (name, container) = if definition == module {
                 (file.module_name(), None)
@@ -153,7 +156,10 @@ pub fn workspace_symbols(
                     .deprecation(definition)
                     .map(|_| vec![SymbolTag::DEPRECATED]),
                 deprecated: None,
-                location: Location::new(uri.clone(), file.range(name_range(definition), encoding)),
+                location: Location::new(
+                    uri.clone(),
+                    file.range(name_range(definition), client.encoding),
+                ),
                 container_name: container,
             });
             if symbols.len() == MAX_SYMBOLS {

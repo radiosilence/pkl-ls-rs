@@ -5,6 +5,7 @@
 //! list of what is wanted, and is there the next time once it was delivered.
 
 mod archive;
+mod discover;
 mod file;
 mod glob;
 mod locate;
@@ -17,10 +18,11 @@ mod uri;
 mod version;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs,
     path::{Path, PathBuf},
     rc::Rc,
+    time::SystemTime,
 };
 
 use elsa::{FrozenMap, FrozenVec};
@@ -28,11 +30,12 @@ use rustc_hash::FxHashMap;
 
 use archive::Archive;
 
-use crate::syntax::FileId;
+use crate::syntax::{FileId, Tree};
 
+pub use discover::{Found, discover};
 pub use file::File;
 pub use glob::{MAX_MATCHES, Matches};
-pub use package::{PackageMetadata, PackageUri};
+pub use package::{PackageMetadata, PackageUri, cache_directory};
 pub use place::Place;
 pub use project::{
     Dependency, PROJECT_FILE, Project, ProjectMetadata, ReaderCommand, ResolvedDependency,
@@ -41,6 +44,12 @@ pub use settings::Settings;
 use uri::normalize_path;
 pub use uri::{Uri, split_scheme};
 pub use version::Version;
+
+/// Fewer files than this are not worth a thread.
+const MIN_SHARE: usize = 16;
+
+/// The stack of a thread that parses, which needs more the deeper a module is nested.
+pub const PARSER_STACK: usize = 16 << 20;
 
 pub struct Workspace {
     files: FrozenVec<Box<File>>,
@@ -55,6 +64,8 @@ pub struct Workspace {
     /// The directories that downloaded packages are in.
     caches: Vec<PathBuf>,
     wanted: RefCell<FxHashMap<Place, Wanted>>,
+    /// Whether something needed a module that is on its way.
+    is_missing_one: Cell<bool>,
     /// The roots that `modulepath:` URIs are looked up in, by project.
     modulepaths: RefCell<FxHashMap<Option<PathBuf>, Rc<[Place]>>>,
 }
@@ -67,9 +78,37 @@ enum Wanted {
     Failed,
 }
 
+/// What a file is made from.
+struct Source {
+    tree: Tree,
+    written: Option<SystemTime>,
+}
+
+impl Source {
+    fn parse(text: impl Into<Box<str>>) -> Self {
+        Self {
+            tree: Tree::parse(text),
+            written: None,
+        }
+    }
+
+    fn read(path: &Path) -> Option<Self> {
+        // The time is from before the text is, so that a change in between is not missed.
+        let written = modified(path);
+        Some(Self {
+            written,
+            ..Self::parse(fs::read_to_string(path).ok()?)
+        })
+    }
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    path.metadata().and_then(|it| it.modified()).ok()
+}
+
 impl Default for Workspace {
     fn default() -> Self {
-        Self::new(package::cache_directories())
+        Self::new(package::package_caches())
     }
 }
 
@@ -85,6 +124,7 @@ impl Workspace {
             projects: FxHashMap::default(),
             caches,
             wanted: RefCell::default(),
+            is_missing_one: Cell::new(false),
             modulepaths: RefCell::default(),
         }
     }
@@ -108,8 +148,8 @@ impl Workspace {
         if let Some(id) = self.by_place.borrow().get(place) {
             return Some(self.file(*id));
         }
-        let text = self.read(place)?;
-        Some(self.add(place.clone(), text.into(), None))
+        let source = self.read(place)?;
+        Some(self.add(place.clone(), source, None))
     }
 
     /// The file for a place that is already known.
@@ -117,27 +157,30 @@ impl Workspace {
         self.by_place.borrow().get(place).map(|id| self.file(*id))
     }
 
-    fn add(&self, place: Place, text: Box<str>, version: Option<i32>) -> &File {
+    fn add(&self, place: Place, source: Source, version: Option<i32>) -> &File {
         let id = FileId(u32::try_from(self.files.len()).expect("there are fewer than 2³² files"));
         self.by_place.borrow_mut().insert(place.clone(), id);
-        self.files
-            .push_get(Box::new(File::new(id, place, text, version)))
+        let mut file = File::new(id, place, source.tree, version);
+        file.written = source.written;
+        self.files.push_get(Box::new(file))
     }
 
-    fn read(&self, place: &Place) -> Option<String> {
-        match place {
+    fn read(&self, place: &Place) -> Option<Source> {
+        let text = match place {
             Place::Stdlib(name) => stdlib::text(name).map(str::to_owned),
-            Place::Disk(path) => fs::read_to_string(path).ok(),
+            Place::Disk(path) => return Source::read(path),
             Place::Archive { archive, entry } => self.archive(archive)?.read(entry),
             Place::Https(_) => {
-                self.wanted
-                    .borrow_mut()
-                    .entry(place.clone())
-                    .or_insert(Wanted::New);
+                let mut wanted = self.wanted.borrow_mut();
+                let wanted = wanted.entry(place.clone()).or_insert(Wanted::New);
+                if *wanted != Wanted::Failed {
+                    self.is_missing_one.set(true);
+                }
                 None
             }
             Place::Unknown(_) => None,
-        }
+        };
+        text.map(Source::parse)
     }
 
     /// The standard library in the editor, when what is being worked on is Pkl itself.
@@ -170,16 +213,68 @@ impl Workspace {
 
     /// Takes the text of a document from an editor.
     pub fn set_text(&mut self, place: Place, text: impl Into<Box<str>>, version: i32) {
+        let source = Source::parse(text);
         match self.by_place.get_mut().get(&place) {
             Some(id) => {
                 let id = *id;
-                let file = File::new(id, place, text, Some(version));
+                let file = File::new(id, place, source.tree, Some(version));
                 *self.files.as_mut()[id.0 as usize] = file;
             }
             None => {
-                self.add(place, text.into(), Some(version));
+                self.add(place, source, Some(version));
             }
         }
+    }
+
+    /// Reads any number of files, those that are known already aside.
+    pub fn load(&mut self, paths: &[PathBuf]) {
+        let known = self.by_place.get_mut();
+        let new: Vec<_> = paths
+            .iter()
+            .map(|path| Place::disk(path))
+            .filter(|place| !known.contains_key(place))
+            .collect();
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        let sources: Vec<_> = std::thread::scope(|scope| {
+            let share = new.len().div_ceil(threads).max(MIN_SHARE);
+            let shares = new.chunks(share).map(|places| {
+                let read = move || {
+                    let sources = places.iter().map(|place| match place {
+                        Place::Disk(path) => Source::read(path),
+                        _ => None,
+                    });
+                    sources.collect::<Vec<_>>()
+                };
+                std::thread::Builder::new()
+                    .stack_size(PARSER_STACK)
+                    .spawn_scoped(scope, read)
+            });
+            // Threads are started before the first is waited for.
+            let shares: Vec<_> = shares.collect();
+            shares
+                .into_iter()
+                .flat_map(|share| share.ok().and_then(|it| it.join().ok()).unwrap_or_default())
+                .collect()
+        });
+        for (place, source) in new.into_iter().zip(sources) {
+            if let Some(source) = source {
+                self.add(place, source, None);
+            }
+        }
+    }
+
+    /// Forgets the files that were written to since they were read, and says if there were any.
+    pub fn refresh_written(&mut self) -> bool {
+        let files = self.files();
+        let written = files.iter().filter(|file| match &file.place {
+            Place::Disk(path) if file.version.is_none() => modified(path) != file.written,
+            _ => false,
+        });
+        let places: Vec<_> = written.map(|file| file.place.clone()).collect();
+        for place in &places {
+            self.refresh(place);
+        }
+        !places.is_empty()
     }
 
     /// Forgets what was read from a place, because it may have changed. What an
@@ -192,7 +287,7 @@ impl Workspace {
             return;
         }
         self.by_place.get_mut().remove(place);
-        *self.files.as_mut()[id.0 as usize] = File::new(id, place.clone(), "", None);
+        *self.files.as_mut()[id.0 as usize] = File::new(id, place.clone(), Tree::parse(""), None);
     }
 
     /// Goes back to what is on disk, once an editor closed a document.
@@ -201,6 +296,11 @@ impl Workspace {
             self.files.as_mut()[id.0 as usize].version = None;
             self.refresh(place);
         }
+    }
+
+    /// The directory that packages are downloaded to.
+    pub fn cache(&self) -> Option<&Path> {
+        self.caches.first().map(PathBuf::as_path)
     }
 
     pub fn folders(&self) -> &[PathBuf] {
@@ -244,12 +344,17 @@ impl Workspace {
         taken
     }
 
+    /// Whether anything since the last time went without a module that is on its way.
+    pub fn take_missing(&self) -> bool {
+        self.is_missing_one.take()
+    }
+
     /// Brings what was wanted, or the news that it cannot be had.
     pub fn deliver(&mut self, place: Place, text: Option<String>) {
         match text {
             Some(text) => {
                 self.wanted.get_mut().remove(&place);
-                self.add(place, text.into(), None);
+                self.add(place, Source::parse(text), None);
             }
             None => {
                 self.wanted.get_mut().insert(place, Wanted::Failed);

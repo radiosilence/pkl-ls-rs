@@ -5,7 +5,7 @@ use lsp_types::{
     WorkspaceEdit,
 };
 
-use super::{Request, url};
+use super::Request;
 use crate::{edit::Edit, workspace::File};
 
 impl<'a> Request<'a> {
@@ -29,13 +29,13 @@ impl<'a> Request<'a> {
         if !self.client.versioned_edits {
             let changes = by_file
                 .into_iter()
-                .filter_map(|(file, edits)| Some((url(file)?, edits)));
+                .filter_map(|(file, edits)| Some((self.client.url(file)?, edits)));
             return WorkspaceEdit::new(changes.collect());
         }
         let changes = by_file.into_iter().filter_map(|(file, edits)| {
             Some(TextDocumentEdit {
                 text_document: OptionalVersionedTextDocumentIdentifier {
-                    uri: url(file)?,
+                    uri: self.client.url(file)?,
                     version: file.version,
                 },
                 edits: edits.into_iter().map(OneOf::Left).collect(),

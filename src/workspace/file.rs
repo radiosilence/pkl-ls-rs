@@ -1,5 +1,7 @@
 //! One module's source.
 
+use std::time::SystemTime;
+
 use lsp_types::{Position, Range};
 
 use super::Place;
@@ -13,16 +15,13 @@ pub struct File {
     pub version: Option<i32>,
     /// What the module is called if it does not say.
     pub default_name: Box<str>,
+    /// When the file on disk that this was read from was written.
+    pub(super) written: Option<SystemTime>,
 }
 
 impl File {
-    pub(super) fn new(
-        id: FileId,
-        place: Place,
-        text: impl Into<Box<str>>,
-        version: Option<i32>,
-    ) -> Self {
-        let tree = Tree::parse(text).of(id);
+    pub(super) fn new(id: FileId, place: Place, tree: Tree, version: Option<i32>) -> Self {
+        let tree = tree.of(id);
         let lines = LineIndex::new(tree.text());
         let default_name = place
             .uri()
@@ -37,6 +36,7 @@ impl File {
             lines,
             version,
             default_name,
+            written: None,
         }
     }
 

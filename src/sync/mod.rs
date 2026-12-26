@@ -1,0 +1,113 @@
+//! Asking Pkl about the projects of a workspace: what they depend on, and how they are evaluated.
+
+mod cli;
+mod state;
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use indexmap::IndexMap;
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::workspace::{PROJECT_FILE, Project, ResolvedDependency};
+
+pub use cli::{Cli, CliError};
+pub use state::load;
+
+/// The file in which Pkl writes down what dependencies resolved to.
+const RESOLVED_FILE: &str = "PklProject.deps.json";
+
+#[derive(Debug, Error)]
+pub enum SyncError {
+    #[error(transparent)]
+    Cli(#[from] CliError),
+    #[error("Could not keep what was learnt about the projects in {}: {source}", folder.display())]
+    Save { folder: PathBuf, source: io::Error },
+}
+
+/// What came of asking Pkl about some projects.
+#[derive(Debug, Default)]
+pub struct Synced {
+    pub projects: Vec<Project>,
+    pub errors: Vec<SyncError>,
+}
+
+/// Resolves the dependencies of the projects in some directories, downloads them to a cache, and
+/// keeps what is learnt in the workspace's folders.
+pub fn sync(cli: &Cli, folders: &[PathBuf], directories: &[PathBuf], cache: &Path) -> Synced {
+    let mut synced = Synced::default();
+    match evaluate(cli, directories) {
+        Ok(projects) => synced.projects = projects,
+        Err(error) if directories.len() < 2 => synced.errors.push(error.into()),
+        // One that cannot be evaluated does not keep the others from it.
+        Err(_) => {
+            for directory in directories {
+                match evaluate(cli, std::slice::from_ref(directory)) {
+                    Ok(projects) => synced.projects.extend(projects),
+                    Err(error) => synced.errors.push(error.into()),
+                }
+            }
+        }
+    }
+    let mut packages: Vec<_> = synced
+        .projects
+        .iter()
+        .flat_map(|project| project.resolved.values())
+        .filter_map(|dependency| match dependency {
+            ResolvedDependency::Remote { uri, checksums } => {
+                let sha256 = checksums.as_ref().map(|it| it.sha256.clone());
+                Some(uri.with_sha256(sha256))
+            }
+            ResolvedDependency::Local { .. } => None,
+        })
+        .collect();
+    packages.sort_by_cached_key(ToString::to_string);
+    packages.dedup();
+    if !packages.is_empty()
+        && let Err(error) = cli.download(&packages, cache)
+    {
+        synced.errors.push(error.into());
+    }
+    for folder in folders {
+        if let Err(source) = state::save(folder, &synced.projects) {
+            let folder = folder.clone();
+            synced.errors.push(SyncError::Save { folder, source });
+        }
+    }
+    synced
+}
+
+fn evaluate(cli: &Cli, directories: &[PathBuf]) -> Result<Vec<Project>, CliError> {
+    if directories.is_empty() {
+        return Ok(Vec::new());
+    }
+    cli.resolve(directories)?;
+    let files: Vec<_> = directories
+        .iter()
+        .map(|directory| directory.join(PROJECT_FILE))
+        .collect();
+    let metadata = cli.metadata(&files)?;
+    let projects = directories.iter().zip(metadata);
+    Ok(projects
+        .map(|(directory, metadata)| Project {
+            directory: directory.clone(),
+            metadata,
+            resolved: resolved_dependencies(directory),
+        })
+        .collect())
+}
+
+fn resolved_dependencies(directory: &Path) -> IndexMap<String, ResolvedDependency> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Resolved {
+        resolved_dependencies: IndexMap<String, ResolvedDependency>,
+    }
+    let text = fs::read_to_string(directory.join(RESOLVED_FILE)).unwrap_or_default();
+    serde_json::from_str::<Resolved>(&text)
+        .map(|it| it.resolved_dependencies)
+        .unwrap_or_default()
+}

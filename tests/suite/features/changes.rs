@@ -47,7 +47,7 @@ fn after_moves(editor: &Editor, moves: &[(&str, &str)], name: &str) -> String {
     let files = editor.files();
     let edit = follow_moves(&editor.workspace, &editor.client, &files, &moves).unwrap();
     let file = editor.workspace.known(&place(name)).unwrap();
-    let uri = pkl_ls::features::url(file).unwrap();
+    let uri = editor.client.url(file).unwrap();
     let changes = edit.changes.unwrap();
     apply(file, changes.get(&uri).map_or(&[], Vec::as_slice))
 }

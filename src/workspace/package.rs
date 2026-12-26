@@ -118,24 +118,28 @@ impl PackageMetadata {
     }
 }
 
-/// The directories Pkl keeps downloads in: the one it uses, then the one it used to.
-pub fn cache_directories() -> Vec<PathBuf> {
+/// Where a program keeps what it can get again.
+pub fn cache_directory(program: &str) -> PathBuf {
     // Neither variable counts unless it is an absolute path.
     let from_env = |name: &str| {
         env::var_os(name)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
     };
+    if let Some(cache) = from_env("XDG_CACHE_HOME") {
+        return cache.join(program);
+    }
+    if let Some(data) = from_env("LOCALAPPDATA").filter(|_| cfg!(windows)) {
+        return data.join(program).join("Cache");
+    }
     let home = env::home_dir().unwrap_or_default();
-    let current = from_env("XDG_CACHE_HOME")
-        .map(|cache| cache.join("pkl"))
-        .or_else(|| {
-            cfg!(windows)
-                .then(|| from_env("LOCALAPPDATA").map(|data| data.join("pkl/Cache")))
-                .flatten()
-        })
-        .unwrap_or_else(|| home.join(".cache/pkl"));
-    vec![current, home.join(".pkl/cache")]
+    home.join(".cache").join(program)
+}
+
+/// The directories Pkl keeps downloads in: the one it uses, then the one it used to.
+pub(super) fn package_caches() -> Vec<PathBuf> {
+    let home = env::home_dir().unwrap_or_default();
+    vec![cache_directory("pkl"), home.join(".pkl/cache")]
 }
 
 impl Workspace {

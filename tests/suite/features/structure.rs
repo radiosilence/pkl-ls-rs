@@ -81,7 +81,7 @@ fn symbols_of_a_workspace_are_found_by_some_of_their_letters() {
     let names = |query: &str| -> Vec<_> {
         let workspace = &editor.workspace;
         let files = editor.files();
-        workspace_symbols(workspace, &files, query, editor.client.encoding)
+        workspace_symbols(workspace, &editor.client, &files, query)
             .into_iter()
             .map(|symbol| (symbol.name, symbol.container_name.unwrap_or_default()))
             .collect()

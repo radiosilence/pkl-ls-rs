@@ -22,10 +22,11 @@ mod structure;
 mod subject;
 mod symbols;
 mod tokens;
+mod urls;
 
-use std::ops::Range;
+use std::{ops::Range, path::Path};
 
-use lsp_types::Url;
+use indexmap::IndexMap;
 
 use crate::{
     analysis::Analysis,
@@ -41,9 +42,10 @@ pub use rename::RenameError;
 pub use subject::{Subject, Target};
 pub use symbols::workspace_symbols;
 pub use tokens::legend;
+pub use urls::Copies;
 
 /// What an editor can do, and how it wants to be answered.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Client {
     pub encoding: Encoding,
     /// Whether links in documentation run `pkl.open.file` in the editor. They are URIs otherwise.
@@ -52,6 +54,8 @@ pub struct Client {
     pub snippets: bool,
     /// Whether edits can say which version of a document they are for.
     pub versioned_edits: bool,
+    /// For an editor that can only open files. Others ask the server for what is in none.
+    pub copies: Option<Copies>,
 }
 
 /// A module that is asked about.
@@ -70,6 +74,21 @@ impl<'a> Request<'a> {
         }
     }
 
+    /// Files by the project they are in, and a request that looks at them from there.
+    fn by_project(&self, files: &[&'a File]) -> Vec<(Request<'a>, Vec<&'a File>)> {
+        let workspace = self.analysis.workspace;
+        let mut projects: IndexMap<Option<&Path>, Vec<&'a File>> = IndexMap::new();
+        for file in files {
+            let project = workspace.project_of(&file.place);
+            let directory = project.map(|project| project.directory.as_path());
+            projects.entry(directory).or_default().push(file);
+        }
+        projects
+            .into_values()
+            .map(|files| (Request::new(workspace, files[0], self.client), files))
+            .collect()
+    }
+
     fn range(&self, file: &File, range: Range<usize>) -> lsp_types::Range {
         file.range(range, self.client.encoding)
     }
@@ -77,11 +96,6 @@ impl<'a> Request<'a> {
     fn offset(&self, position: lsp_types::Position) -> usize {
         self.file.offset(position, self.client.encoding)
     }
-}
-
-/// The URI that an editor opens a file by.
-pub fn url(file: &File) -> Option<Url> {
-    Url::parse(&file.place.lsp_uri()).ok()
 }
 
 /// The part of a definition that names it, which for a module that does not say its name is its

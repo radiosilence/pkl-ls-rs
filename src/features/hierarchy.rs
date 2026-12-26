@@ -3,7 +3,7 @@
 
 use lsp_types::{Location, Position, TypeHierarchyItem};
 
-use super::{Request, name_range, origin::Origin, symbols::symbol_kind, url};
+use super::{Request, name_range, origin::Origin, symbols::symbol_kind};
 use crate::{
     syntax::{Kind, Node},
     workspace::File,
@@ -25,7 +25,7 @@ impl<'a> Request<'a> {
             .filter_map(|definition| {
                 let file = self.analysis.file(definition);
                 Some(Location::new(
-                    url(file)?,
+                    self.client.url(file)?,
                     self.range(file, name_range(definition)),
                 ))
             })
@@ -43,14 +43,17 @@ impl<'a> Request<'a> {
 
     /// The classes and modules in `files` that extend one, or only those that do so themselves.
     fn subclasses(&self, ancestor: Node<'a>, files: &[&'a File], is_direct: bool) -> Vec<Node<'a>> {
-        self.classes_in(files)
-            .filter(|class| {
-                let Some(parent) = self.analysis.parent(*class) else {
+        let mut found = Vec::new();
+        for (request, files) in self.by_project(files) {
+            let analysis = &request.analysis;
+            found.extend(classes_in(&files).filter(|class| {
+                let Some(parent) = analysis.parent(*class) else {
                     return false;
                 };
-                parent == ancestor || (!is_direct && self.analysis.is_subclass(parent, ancestor))
-            })
-            .collect()
+                parent == ancestor || (!is_direct && analysis.is_subclass(parent, ancestor))
+            }));
+        }
+        found
     }
 
     fn overrides(&self, member: Node<'a>, files: &[&'a File]) -> Vec<Node<'a>> {
@@ -63,15 +66,6 @@ impl<'a> Request<'a> {
             .filter(|own| own.kind() == member.kind() && own.name() == Some(name))
             .filter(|own| !own.is_local())
             .collect()
-    }
-
-    /// Every module of `files`, each followed by its classes.
-    fn classes_in(&self, files: &[&'a File]) -> impl Iterator<Item = Node<'a>> {
-        files.iter().flat_map(|file| {
-            let module = file.module();
-            let classes = module.children_of(|kind| kind == Kind::Class);
-            [module].into_iter().chain(classes)
-        })
     }
 
     pub fn type_hierarchy(&self, position: Position) -> Option<TypeHierarchyItem> {
@@ -114,10 +108,19 @@ impl<'a> Request<'a> {
             kind: symbol_kind(definition),
             tags: None,
             detail: own_name.map(|_| file.module_name().to_owned()),
-            uri: url(file)?,
+            uri: self.client.url(file)?,
             range: self.range(file, definition.range()),
             selection_range: self.range(file, name_range(definition)),
             data: Origin::of(file, definition).to_value(),
         })
     }
+}
+
+/// Every module of `files`, each followed by its classes.
+fn classes_in<'a>(files: &[&'a File]) -> impl Iterator<Item = Node<'a>> {
+    files.iter().flat_map(|file| {
+        let module = file.module();
+        let classes = module.children_of(|kind| kind == Kind::Class);
+        [module].into_iter().chain(classes)
+    })
 }

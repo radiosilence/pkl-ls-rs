@@ -2,7 +2,7 @@
 
 use lsp_types::{LocationLink, Position};
 
-use super::{Request, Subject, Target, name_range, url};
+use super::{Request, Subject, Target, name_range};
 use crate::{
     analysis::{Element, Substitution, Type},
     syntax::{Kind, Node},
@@ -74,7 +74,7 @@ impl<'a> Request<'a> {
                 let file = self.analysis.file(definition);
                 Some(LocationLink {
                     origin_selection_range: Some(origin),
-                    target_uri: url(file)?,
+                    target_uri: self.client.url(file)?,
                     target_range: self.range(file, definition.range()),
                     target_selection_range: self.range(file, name_range(definition)),
                 })

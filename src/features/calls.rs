@@ -1,10 +1,10 @@
 //! What calls a method, and what one calls.
 
 use lsp_types::{
-    CallHierarchyIncomingCall, CallHierarchyItem, CallHierarchyOutgoingCall, Position, Range, Url,
+    CallHierarchyIncomingCall, CallHierarchyItem, CallHierarchyOutgoingCall, Position, Range,
 };
 
-use super::{Request, Role, name_range, origin::Origin, symbols::symbol_kind, url};
+use super::{Request, Role, name_range, origin::Origin, symbols::symbol_kind};
 use crate::{
     analysis::Element,
     render,
@@ -93,7 +93,7 @@ impl<'a> Request<'a> {
 
     fn call_item(&self, definition: Node<'a>) -> Option<CallHierarchyItem> {
         let file = self.analysis.file(definition);
-        let uri: Url = url(file)?;
+        let uri = self.client.url(file)?;
         let own_name = definition.name().filter(|_| !definition.is(Kind::Module));
         let parameters = definition
             .kind()
