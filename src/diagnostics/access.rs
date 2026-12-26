@@ -48,9 +48,7 @@ impl<'a> Checker<'_, 'a> {
             return;
         };
         let receiver = analysis.receiver_type(access, &Bindings::default());
-        // A dynamic object may have any property, but has no methods of its own.
-        let may_have_any = receiver.is(analysis.base.dynamic) && access.is_property_access();
-        if receiver.is_unknown() || may_have_any {
+        if analysis.may_have_more(&receiver, access.is_property_access()) {
             return;
         }
         let severity = if analysis.is_closed(&receiver) {

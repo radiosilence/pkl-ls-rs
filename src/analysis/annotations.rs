@@ -12,12 +12,11 @@ pub struct Deprecation {
 }
 
 impl<'a> Analysis<'a> {
-    /// The version of Pkl that a module, or the nearest it is made from, says it needs, or else
-    /// that of the standard library.
+    /// The version of Pkl that a module says it needs, or else that of the standard library. What
+    /// it is made from only says which versions are too old for that.
     pub fn pkl_version(&self, module: Node<'a>) -> Version {
-        self.with_supermodules(module)
+        [module, self.base.module]
             .into_iter()
-            .chain([self.base.module])
             .find_map(|module| {
                 let info = self.annotation(module, self.base.module_info)?;
                 Version::parse(&value_of(info, "minPklVersion")?)

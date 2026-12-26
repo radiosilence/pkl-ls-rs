@@ -4,6 +4,7 @@ mod changes;
 mod completion;
 mod correct;
 mod hierarchy;
+mod problems;
 mod reading;
 mod references;
 mod rename;

@@ -29,12 +29,14 @@ impl<'a> Checker<'_, 'a> {
         let Some(identifier) = property.identifier() else {
             return;
         };
-        if analysis.is_definition(property) {
+        // Where the parser gave up, the object that a property is in may not be there.
+        let is_loose = property.is(Kind::ObjectProperty) && property.parent() == Some(self.module);
+        if is_loose || analysis.is_definition(property) {
             return;
         }
         let this = analysis.this_type(property, &Bindings::default());
-        let is = |class| analysis.is_subtype(&this, &Type::class(class));
-        if this.is_unknown() || !is(analysis.base.object) || is(analysis.base.dynamic) {
+        let is_object = analysis.is_subtype(&this, &Type::class(analysis.base.object));
+        if !is_object || analysis.may_have_more(&this, true) {
             return;
         }
         let name = property.name().unwrap_or_default();

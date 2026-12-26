@@ -15,6 +15,7 @@ mod imports;
 mod members;
 mod named;
 mod names;
+mod operators;
 mod query;
 mod reference;
 mod relations;
@@ -41,7 +42,7 @@ pub use definitions::Substitution;
 pub use imports::{Import, infer_name};
 pub use members::Members;
 pub use reference::Referenced;
-pub use scope::{Element, Lookup, Scope, Step};
+pub use scope::{Element, Lookup, Scope, Step, is_generator_body};
 pub use types::{Bindings, Type, TypeKind};
 
 pub struct Analysis<'a> {
@@ -59,6 +60,7 @@ pub struct Analysis<'a> {
 /// Something that can need itself in code that makes no sense.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Task {
+    Condition,
     Definition,
     Expected,
     Expr,
@@ -73,6 +75,8 @@ struct Caches<'a> {
     superclasses: Cache<Node<'a>, Option<Node<'a>>>,
     type_names: Cache<Node<'a>, Option<Node<'a>>>,
     recursive_aliases: Cache<Node<'a>, bool>,
+    /// Whether each has a condition, those in its type arguments aside.
+    constrained_aliases: Cache<Node<'a>, bool>,
     /// Types as written, where nothing is to be put in for type parameters.
     types: Cache<Node<'a>, Type<'a>>,
     definitions: Cache<Node<'a>, Type<'a>>,

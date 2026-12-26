@@ -144,7 +144,7 @@ impl<'a> Analysis<'a> {
         for node in position.upward() {
             match node.kind() {
                 Kind::ObjectBody if skips_body => {
-                    skips_body = false;
+                    skips_body = is_generator_body(node);
                     self.each_fact_of_when(node, &mut walk)?;
                 }
                 Kind::ObjectBody if lookup.is_property => {
@@ -204,7 +204,29 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// What an expression adds to the scope of the one it is directly in.
+    /// Goes through what is known about `this` where an expression is.
+    pub(super) fn each_fact_of_this(
+        &self,
+        expr: Node<'a>,
+        bindings: &Bindings<'a>,
+        visit: Visit<'_, 'a>,
+    ) -> ControlFlow<()> {
+        let lookup = Lookup {
+            bindings: bindings.clone(),
+            ..Lookup::named("this", true)
+        };
+        let mut walk = Walk {
+            lookup: &lookup,
+            visit,
+        };
+        // Whatever else is around an expression may have a `this` of its own.
+        expr.upward()
+            .take_while(|node| node.is_expr() || node.is(Kind::ArgumentList))
+            .filter(|node| node.is_expr())
+            .try_for_each(|node| self.each_around_expr(node, &mut walk))
+    }
+
+    /// What is known about an expression from the one it is directly in, and what that names.
     fn each_around_expr(&self, expr: Node<'a>, walk: &mut Walk<'_, 'a>) -> ControlFlow<()> {
         let Some(parent) = expr.parent() else {
             return ControlFlow::Continue(());
@@ -224,6 +246,13 @@ impl<'a> Analysis<'a> {
             Kind::IfExpr if index() == Some(2) => fact(parent.expr(), false),
             Kind::AndExpr if index() == Some(1) => fact(parent.expr(), true),
             Kind::OrExpr if index() == Some(1) => fact(parent.expr(), false),
+            // Conditions are tested in order, up to the first that does not hold.
+            Kind::ConstrainedType => {
+                let before: Vec<_> = parent.exprs().take_while(|own| *own != expr).collect();
+                before
+                    .into_iter()
+                    .try_rfold((), |(), own| fact(Some(own), true))
+            }
             _ => ControlFlow::Continue(()),
         }
     }
@@ -406,6 +435,12 @@ impl<'a> Analysis<'a> {
             self.this_type(access, bindings)
         }
     }
+}
+
+/// Whether a body is part of the object around a `for` or a `when`, rather than an object itself.
+pub fn is_generator_body(body: Node<'_>) -> bool {
+    body.parent()
+        .is_some_and(|parent| matches!(parent.kind(), Kind::ForGenerator | Kind::WhenGenerator))
 }
 
 /// The first thing that a lookup finds.

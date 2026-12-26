@@ -42,6 +42,7 @@ pub struct Tree {
     file: FileId,
     text: Box<str>,
     nodes: Vec<NodeData>,
+    is_broken: bool,
 }
 
 thread_local! {
@@ -84,6 +85,7 @@ impl Tree {
             file: FileId::default(),
             text,
             nodes,
+            is_broken: parsed.root_node().is_error(),
         }
     }
 
@@ -98,6 +100,11 @@ impl Tree {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Whether the parser made no module of the text. The root then has the pieces that it found.
+    pub fn is_broken(&self) -> bool {
+        self.is_broken
     }
 
     pub fn root(&self) -> Node<'_> {

@@ -1,7 +1,10 @@
 //! Annotations, and types as they are written.
 
 use super::Checker;
-use crate::syntax::{Kind, Node};
+use crate::{
+    analysis::is_generator_body,
+    syntax::{Kind, Node},
+};
 
 impl<'a> Checker<'_, 'a> {
     /// Checks that what follows an `@` can be one.
@@ -16,9 +19,10 @@ impl<'a> Checker<'_, 'a> {
                 continue;
             };
             if !definition.is(Kind::Class)
-                || !self
+                || !(self
                     .analysis
                     .is_subclass(definition, self.analysis.base.annotation)
+                    || self.analysis.inherits_unknown(definition))
             {
                 self.error(ty, "Type is not an annotation");
             } else if definition.is_abstract() {
@@ -32,8 +36,8 @@ impl<'a> Checker<'_, 'a> {
         let is_declared = |node: &Node<'_>| node.is(Kind::DeclaredType);
         for ty in self.module.subtree().filter(is_declared) {
             let missing = match ty.type_qualifier() {
-                Some(module) if self.analysis.type_module(module).is_none() => Some(module),
-                _ if self.analysis.type_definition(ty).is_none() => ty.identifier(),
+                Some(module) if !self.analysis.is_imported(module) => Some(module),
+                _ if !self.analysis.may_name_type(ty) => ty.identifier(),
                 _ => None,
             };
             if let Some(name) = missing {
@@ -119,7 +123,7 @@ fn outside_of_this(ty: Node<'_>) -> Option<String> {
         match node.kind() {
             Kind::ForGenerator | Kind::WhenGenerator => skips_body = true,
             Kind::ObjectEntry if node.key() == Some(inner) => skips_body = true,
-            Kind::ObjectBody if skips_body => skips_body = false,
+            Kind::ObjectBody if skips_body => skips_body = is_generator_body(node),
             Kind::ObjectBody => break,
             // These have a `this` of their own.
             Kind::ConstrainedType if inner.is_expr() => break,

@@ -86,7 +86,10 @@ impl<'a> Checker<'_, 'a> {
                     self.fits(actual, value, aliased, failed)
                 }) && self.meets_conditions(value, expected, failed)
             }
-            _ if actual.is_alias(analysis.base.non_null) => !analysis.is_nullable(expected),
+            // It may be anything but null, so it fits what is more than that.
+            _ if actual.is_alias(analysis.base.non_null) => {
+                !analysis.non_null(expected).is_nothing()
+            }
             (TypeKind::Alias(..), _) => analysis.through_alias(actual, true, |aliased| {
                 self.fits(aliased, value, expected, failed)
             }),
@@ -100,7 +103,7 @@ impl<'a> Checker<'_, 'a> {
                     && self.meets_conditions(value, expected, failed)
             }
             _ => {
-                analysis.is_subtype(actual, expected)
+                (analysis.is_subtype(actual, expected) || analysis.has_unknown_parent(actual))
                     && match analysis
                         .failed_condition(expected, self.value_if_needed(value, expected))
                     {
