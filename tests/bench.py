@@ -3,7 +3,8 @@
     cargo build --release
     python3 tests/bench.py <pkl-pantry> [<command that runs pkl-lsp>]
 
-BENCHMARKS.md has the results and what they mean.
+BENCHMARKS.md has the results and what they mean. This needs `pkl` on the PATH and the network,
+as the projects are synced first. pkl-lsp writes a `.pkl-lsp` folder into the clone.
 """
 
 import json
@@ -36,9 +37,8 @@ OPEN = 200
 
 
 class Server:
-    def __init__(self, command):
-        self.home = tempfile.TemporaryDirectory()
-        env = dict(os.environ, HOME=self.home.name, XDG_CACHE_HOME=self.home.name)
+    def __init__(self, command, home):
+        env = dict(os.environ, HOME=home, XDG_CACHE_HOME=home)
         self.begun = time.perf_counter()
         self.process = subprocess.Popen(
             command,
@@ -52,6 +52,7 @@ class Server:
         self.answers = queue.Queue()
         self.problems = queue.Queue()
         self.latest = {}
+        self.failures = []
         threading.Thread(target=self.read, daemon=True).start()
         self.request(
             "initialize",
@@ -83,6 +84,8 @@ class Server:
                 at, params = time.perf_counter(), message["params"]
                 self.latest[params["uri"]] = params["diagnostics"]
                 self.problems.put((at, params))
+            elif method == "window/showMessage" and message["params"]["type"] == 1:
+                self.failures.append(message["params"]["message"])
             elif method and "id" in message:
                 items = (message.get("params") or {}).get("items", [])
                 settings = [SETTINGS.get(item.get("section")) for item in items]
@@ -102,6 +105,16 @@ class Server:
             answer = self.answers.get(timeout=120)
             if answer["id"] == self.count:
                 return answer
+
+    def sync(self):
+        """Syncs the projects, which pkl-lsp cannot until it has read its settings."""
+        for _ in range(10):
+            self.failures.clear()
+            answer = self.request("pkl/syncProjects", None)
+            if "error" not in answer and not self.failures:
+                return
+            time.sleep(1)
+        sys.exit(f"The projects were not synced: {self.failures or answer}")
 
     def open(self, path):
         document = {
@@ -153,7 +166,6 @@ class Server:
     def stop(self):
         self.process.kill()
         self.process.wait()
-        self.home.cleanup()
 
 
 def position(text, before, after):
@@ -163,11 +175,16 @@ def position(text, before, after):
     return {"line": text.count("\n", 0, offset), "character": offset - line_start}
 
 
-def measure(command):
+def measure(command, home):
+    # Both keep what they learn of the projects, so every start after this has it.
+    server = Server(command, home)
+    server.sync()
+    server.stop()
+
     result = {}
     starts, firsts = [], []
     for _ in range(STARTS):
-        server = Server(command)
+        server = Server(command, home)
         starts.append(server.started)
         server.open(MODULE)
         firsts.append((server.wait_for_problems(MODULE) - server.begun) * 1000)
@@ -175,7 +192,7 @@ def measure(command):
     result["Starting, ms"] = starts
     result["Starting and checking a module, ms"] = firsts
 
-    server = Server(command)
+    server = Server(command, home)
     text = MODULE.read_text()
     server.open(MODULE)
     server.wait_for_problems(MODULE)
@@ -225,7 +242,10 @@ def show(values):
 
 def main():
     print("load average", *(f"{load:.1f}" for load in os.getloadavg()))
-    results = {name: measure(command) for name, command in SERVERS.items()}
+    results = {}
+    for name, command in SERVERS.items():
+        with tempfile.TemporaryDirectory() as home:
+            results[name] = measure(command, home)
     print(f"| | {' | '.join(results)} |")
     print("| --- |" + " ---: |" * len(results))
     for key in results["pkl-ls-rs"]:

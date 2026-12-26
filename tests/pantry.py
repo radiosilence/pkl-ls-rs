@@ -9,17 +9,17 @@ synced first. pkl-lsp writes a `.pkl-lsp` folder into the clone.
 
 import collections
 import re
+import tempfile
 
 from bench import PANTRY, SERVERS, Server
 
 SEVERITIES = {1: "error", 2: "warning", 3: "information", 4: "hint"}
 
 
-def problems(command):
+def problems(command, home):
     """Every problem, as its file, line, column, severity and message."""
-    server = Server(command)
-    answer = server.request("pkl/syncProjects", None)
-    assert "error" not in answer, answer
+    server = Server(command, home)
+    server.sync()
     paths = [
         path
         for path in sorted(PANTRY.glob("**/*"))
@@ -58,7 +58,8 @@ def show(title, found):
             print(f"      {place}")
 
 
-theirs, ours = (problems(command) for command in SERVERS.values())
+with tempfile.TemporaryDirectory() as home:
+    theirs, ours = (problems(command, home) for command in SERVERS.values())
 show("Both", ours & theirs)
 show("Only pkl-lsp", theirs - ours)
 show("Only pkl-ls-rs", ours - theirs)
