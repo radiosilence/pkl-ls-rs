@@ -172,3 +172,35 @@ fn a_uri_links_to_its_module() {
         ]
     );
 }
+
+#[test]
+fn every_step_of_a_selection_is_in_the_next() {
+    for text in [
+        "foo = \"<caret>\"",
+        "foo = \"<caret>\\(1)\"",
+        "foo = \"\"\"<caret>\n\"\"\"",
+    ] {
+        let editor = Editor::with(text);
+        let selection = editor.request().selection_ranges(&[editor.caret]).remove(0);
+        let steps: Vec<_> = std::iter::successors(Some(&selection), |it| it.parent.as_deref())
+            .map(|step| step.range)
+            .collect();
+        for step in steps.windows(2) {
+            let is_inside = step[1].start <= step[0].start && step[0].end <= step[1].end;
+            assert!(is_inside, "{text}: {steps:?}");
+        }
+    }
+}
+
+#[test]
+fn what_has_no_name_yet_is_left_out_of_an_outline() {
+    let editor = Editor::with("foo = 1\nfunction () = 1\nclass  {}\nbar { [ ] = 1 }");
+    let symbols = editor.request().document_symbols();
+    assert!(symbols.iter().any(|symbol| symbol.name == "foo"));
+    fn names(symbols: &[DocumentSymbol]) -> Vec<&str> {
+        let children = symbols.iter().filter_map(|it| it.children.as_deref());
+        let own = symbols.iter().map(|symbol| &*symbol.name);
+        own.chain(children.flat_map(names)).collect()
+    }
+    assert!(!names(&symbols).contains(&""), "{symbols:?}");
+}

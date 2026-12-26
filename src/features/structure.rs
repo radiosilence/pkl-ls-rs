@@ -1,5 +1,7 @@
 //! What the shape of a module's source says: what can be folded, and what a selection grows to.
 
+use std::ops::Range;
+
 use lsp_types::{FoldingRange, FoldingRangeKind, Position, SelectionRange};
 
 use super::{MAX_NESTING, Request};
@@ -63,6 +65,10 @@ impl<'a> Request<'a> {
                 if is_string(node) {
                     let contents = node.string_contents();
                     if contents.start <= offset && offset <= contents.end {
+                        // A caret after the opening quote touches it, but is not in it.
+                        steps.retain(|step: &Range<usize>| {
+                            contents.start <= step.start && step.end <= contents.end
+                        });
                         steps.push(contents);
                     }
                 }

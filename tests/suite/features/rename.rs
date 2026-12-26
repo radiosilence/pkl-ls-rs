@@ -137,3 +137,50 @@ fn renaming_starts_from_the_name_without_backticks() {
     assert_eq!(placeholder, "a b");
     assert_eq!((range.start.character, range.end.character), (4, 9));
 }
+
+#[test]
+fn a_name_that_a_subclass_has_is_refused() {
+    let start = "open class A {\n  x<caret>: Int\n}\n\nclass B extends A {\n  ";
+    let taken = "`y` already means something else in `main`, line 6.";
+    assert_refused(&format!("{start}y: String\n}}"), "y", taken);
+    // What is local to the subclass hides nothing from others, and a method is no property.
+    assert_renamed(
+        &format!("{start}local y = 1\n  function y() = 1\n}}"),
+        "y",
+        "open class A {\n  y: Int\n}\n\nclass B extends A {\n  local y = 1\n  function y() = 1\n}",
+    );
+    let mut editor = Editor::empty();
+    editor.write("sub.pkl", "extends \"main.pkl\"\n\ny: String");
+    editor.write("main.pkl", "open module main\n\nx<caret>: Int");
+    let error = rename(&editor, "y").unwrap_err();
+    let expected = "`y` already means something else in `sub`, line 3.";
+    assert_eq!(error.to_string(), expected);
+}
+
+#[test]
+fn an_import_is_not_given_a_name_that_is_taken() {
+    let mut editor = Editor::empty();
+    editor.write("lib.pkl", "class Foo");
+    editor.write("other.pkl", "");
+    for taken in ["other = 1", "class other", "import \"other.pkl\""] {
+        let text = format!("import \"lib.pkl\"\n{taken}\nfoo: li<caret>b.Foo");
+        editor.write("main.pkl", &text);
+        let error = rename(&editor, "other").unwrap_err();
+        let expected = "`other` already means something else in `main`, line 1.";
+        assert_eq!(error.to_string(), expected, "{taken}");
+    }
+}
+
+#[test]
+fn what_no_type_declares_is_not_renamed() {
+    assert_refused(
+        "foo = new Dynamic { ba<caret>r = 1 }\nx = foo.bar",
+        "baz",
+        "No type declares `bar`, so what reads it cannot all be found.",
+    );
+    assert_renamed(
+        "foo = new Dynamic { local ba<caret>r = 1; b = bar }",
+        "baz",
+        "foo = new Dynamic { local baz = 1; b = baz }",
+    );
+}

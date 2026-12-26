@@ -163,8 +163,16 @@ impl<'w, 'a> Writer<'w, 'a> {
         let place = &analysis.file(module).place;
         let uri = analysis.workspace.uri_between(self.request.file, place);
         let default = infer_name(&uri).unwrap_or_else(|| "module".into());
+        // An import shares its names with properties and types, and hides those that are inherited.
+        let members = analysis.members(self.module);
         let is_taken = |name: &str| {
-            own.iter().any(|import| import.name == name)
+            analysis.type_or_import(self.module, name).is_some()
+                || members.types_and_properties.contains_key(name)
+                || self
+                    .module
+                    .properties()
+                    .any(|property| property.name() == Some(name))
+                || own.iter().any(|import| import.name == name)
                 || self.imports.iter().any(|import| import.name == name)
         };
         let name = [default.clone()]
@@ -201,7 +209,7 @@ impl<'w, 'a> Writer<'w, 'a> {
                 let follows = |(own, _): &&(Order, Node<'a>)| import.order() < *own;
                 match existing.iter().find(follows) {
                     Some((_, next)) => Edit::insert(next.start(), format!("{}\n", import.code())),
-                    None => Edit::insert(last.end(), format!("\n{}", import.code())),
+                    None => Edit::insert(end_of(*last), format!("\n{}", import.code())),
                 }
             })
             .collect()
@@ -215,13 +223,27 @@ impl<'w, 'a> Writer<'w, 'a> {
         }
         let imports = imports.join("\n");
         Some(match self.module.header() {
-            Some(header) => Edit::insert(header.end(), format!("\n\n{imports}")),
+            Some(header) => Edit::insert(end_of(header), format!("\n\n{imports}")),
             None => {
                 let first = self.module.child(|kind| !kind.is_comment());
                 Edit::insert(first.map_or(0, Node::start), format!("{imports}\n\n"))
             }
         })
     }
+}
+
+/// Where something ends, with the comments that begin on its last line.
+fn end_of(node: Node<'_>) -> usize {
+    let text = node.tree().text();
+    std::iter::successors(node.next_sibling(), |next| next.next_sibling())
+        .take_while(|next| next.kind().is_comment())
+        .fold(node.end(), |end, comment| {
+            if text[end..comment.start()].contains('\n') {
+                end
+            } else {
+                comment.end()
+            }
+        })
 }
 
 impl<'a> Request<'a> {
@@ -239,16 +261,24 @@ impl<'a> Request<'a> {
         let members = members.join("\n\n");
         let last = definition.members().last();
         let edit = if let Some(last) = last {
-            Edit::insert(last.end(), format!("\n\n{members}"))
+            Edit::insert(end_of(last), format!("\n\n{members}"))
         } else if !is_class {
             // What comes last in a module without members is an import or the header.
             let last = definition.imports().last().or(definition.header());
             Edit::insert(
-                last.map_or(definition.end(), Node::end),
+                last.map_or(definition.end(), end_of),
                 format!("\n\n{members}\n"),
             )
         } else if let Some(body) = definition.child_of(Kind::ClassBody) {
-            Edit::replace(body.range(), format!("{{\n{members}\n}}"))
+            // Without members, it can still have comments.
+            let last = body
+                .children()
+                .filter(|child| !matches!(child.kind(), Kind::LBrace | Kind::RBrace))
+                .last();
+            match last {
+                Some(last) => Edit::insert(end_of(last), format!("\n\n{members}")),
+                None => Edit::replace(body.range(), format!("{{\n{members}\n}}")),
+            }
         } else {
             Edit::insert(definition.end(), format!(" {{\n{members}\n}}"))
         };

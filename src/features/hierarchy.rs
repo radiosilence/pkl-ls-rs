@@ -42,7 +42,12 @@ impl<'a> Request<'a> {
     }
 
     /// The classes and modules in `files` that extend one, or only those that do so themselves.
-    fn subclasses(&self, ancestor: Node<'a>, files: &[&'a File], is_direct: bool) -> Vec<Node<'a>> {
+    pub(super) fn subclasses(
+        &self,
+        ancestor: Node<'a>,
+        files: &[&'a File],
+        is_direct: bool,
+    ) -> Vec<Node<'a>> {
         let mut found = Vec::new();
         for (request, files) in self.by_project(files) {
             let analysis = &request.analysis;

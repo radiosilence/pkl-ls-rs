@@ -12,15 +12,19 @@ use lsp_types::Url;
 use rustc_hash::{FxHashMap, FxHasher};
 
 use super::Client;
-use crate::workspace::{File, Place};
+use crate::{
+    syntax::FileId,
+    workspace::{File, Place},
+};
 
 /// Copies of the modules that are in no file of their own, such as those of a package, for an
 /// editor that cannot ask for their text.
 #[derive(Debug)]
 pub struct Copies {
     directory: PathBuf,
-    /// What each path that was given out is a copy of.
-    originals: RefCell<FxHashMap<PathBuf, Place>>,
+    /// What each path that was given out is a copy of, and as which file that was read. It is
+    /// another each time that it is read.
+    originals: RefCell<FxHashMap<PathBuf, (Place, FileId)>>,
 }
 
 impl Copies {
@@ -32,7 +36,8 @@ impl Copies {
     }
 
     pub fn original(&self, path: &Path) -> Option<Place> {
-        self.originals.borrow().get(path).cloned()
+        let originals = self.originals.borrow();
+        originals.get(path).map(|(place, _)| place.clone())
     }
 
     /// Whether a path is that of a copy, perhaps from another time.
@@ -42,15 +47,20 @@ impl Copies {
 
     fn copy(&self, file: &File) -> io::Result<PathBuf> {
         let path = self.path(&file.place);
-        if self.original(&path).as_ref() == Some(&file.place) {
+        let own = (file.place.clone(), file.id());
+        if self.originals.borrow().get(&path) == Some(&own) {
             return Ok(path);
         }
         if !fs::read(&path).is_ok_and(|text| text == file.text().as_bytes()) {
             if let Some(directory) = path.parent() {
                 fs::create_dir_all(directory)?;
             }
-            // One that cannot be written to can still be replaced.
-            let new = path.with_extension("new");
+            // One that cannot be written to can still be replaced. Other servers may be at it too,
+            // and one that was stopped may have left its own.
+            let new = path.with_extension(format!("{}.new", std::process::id()));
+            if new.exists() {
+                fs::remove_file(&new)?;
+            }
             fs::write(&new, file.text())?;
             let mut permissions = fs::metadata(&new)?.permissions();
             permissions.set_readonly(true);
@@ -58,7 +68,7 @@ impl Copies {
             fs::rename(&new, &path)?;
         }
         let mut originals = self.originals.borrow_mut();
-        originals.insert(path.clone(), file.place.clone());
+        originals.insert(path.clone(), own);
         Ok(path)
     }
 
