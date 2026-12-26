@@ -1,0 +1,7 @@
+PklModuleImpl
+  PklClassPropertyImpl
+    PklSingleLineStringLiteralImpl
+  PklClassPropertyImpl
+    PklSingleLineStringLiteralImpl
+  PklClassPropertyImpl
+    PklMultiLineStringLiteralImpl

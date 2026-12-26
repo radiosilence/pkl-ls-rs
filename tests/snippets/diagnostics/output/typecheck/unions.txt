@@ -1,0 +1,27 @@
+ foo: Int|String = true
+                   ^^^^
+| Error: Type mismatch.
+| Required: Int | String
+| Actual: Boolean
+ 
+ bar: Int = null
+            ^^^^
+| Error: Type mismatch.
+| Required: Int
+| Actual: Null
+ 
+ class Expr
+ typealias Expression = Expr|String(startsWith("!"))
+ 
+ class A {
+   username: String|Expression
+ }
+ 
+ // none of these should have diags
+ a = new A {
+   username = "admin"
+ }
+ b = new A {
+   username = "!foo"
+ }
+ 

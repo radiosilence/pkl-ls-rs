@@ -1,0 +1,5 @@
+grammar/** linguist-vendored
+grammar/parser.c linguist-generated
+stdlib/** linguist-vendored
+# Compared byte for byte.
+tests/snippets/** -text linguist-vendored
