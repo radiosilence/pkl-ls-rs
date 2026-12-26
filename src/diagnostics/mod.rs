@@ -21,7 +21,11 @@ use std::ops::Range;
 pub use fix::{Change, Fix};
 pub use suppression::{noinspection, suppressible};
 
-use crate::{analysis::Analysis, syntax::Node, workspace::File};
+use crate::{
+    analysis::Analysis,
+    syntax::Node,
+    workspace::{File, Workspace},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -95,12 +99,13 @@ impl<'a> Diagnostic<'a> {
 }
 
 /// Finds everything wrong with a module, except in the standard library.
-pub fn check<'a>(analysis: &Analysis<'a>, file: &'a File) -> Vec<Diagnostic<'a>> {
+pub fn check<'a>(workspace: &'a Workspace, file: &'a File) -> Vec<Diagnostic<'a>> {
     if file.is_stdlib() {
         return Vec::new();
     }
+    let analysis = Analysis::new(workspace, file);
     let mut checker = Checker {
-        analysis,
+        analysis: &analysis,
         module: file.module(),
         found: Vec::new(),
     };

@@ -12,7 +12,7 @@ pub(super) fn problems(text: &str) -> Vec<String> {
 /// What is reported about the document written last.
 fn problems_in(editor: &Editor) -> Vec<String> {
     let request = editor.request();
-    diagnostics::check(&request.analysis, request.file)
+    diagnostics::check(request.analysis.workspace, request.file)
         .into_iter()
         .map(|problem| problem.message)
         .collect()
@@ -21,7 +21,7 @@ fn problems_in(editor: &Editor) -> Vec<String> {
 fn errors(text: &str) -> Vec<String> {
     let editor = Editor::with(text);
     let request = editor.request();
-    diagnostics::check(&request.analysis, request.file)
+    diagnostics::check(request.analysis.workspace, request.file)
         .into_iter()
         .filter(|problem| problem.severity == Severity::Error)
         .map(|problem| problem.message)

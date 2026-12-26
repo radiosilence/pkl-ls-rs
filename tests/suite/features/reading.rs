@@ -1,6 +1,6 @@
 //! What an editor shows among the code: hints, colours, and what a call takes.
 
-use lsp_types::{InlayHintLabel, ParameterLabel, Position, Range};
+use lsp_types::{HoverContents, InlayHintLabel, ParameterLabel, Position, Range};
 use pkl_ls::features::legend;
 
 use crate::editor::Editor;
@@ -206,4 +206,105 @@ fn names_are_coloured_by_what_they_are() {
             "name: property readonly",
         ]
     );
+}
+
+/// The first line of the pop-up at the caret in the module written last.
+fn hovered(modules: &[(&str, &str)]) -> String {
+    let mut editor = Editor::empty();
+    for (name, text) in modules {
+        editor.write(name, text);
+    }
+    let hover = editor.request().hover(editor.caret).unwrap();
+    let HoverContents::Markup(content) = hover.contents else {
+        panic!("not Markdown");
+    };
+    content.value.lines().nth(1).unwrap().to_owned()
+}
+
+/// hk lists its steps like this, each in a module of its own.
+#[test]
+fn what_has_no_type_is_shown_with_that_of_its_value() {
+    let step = ("Config.pkl", "class Step { glob: String }");
+    let one = (
+        "steps/one.pkl",
+        "import \"../Config.pkl\"\none = new Config.Step { glob = \"*\" }",
+    );
+    let all = (
+        "All.pkl",
+        "import \"Config.pkl\"\none = import(\"steps/one.pkl\").one\n\
+         two = (one) { glob = \"a\" }\nthree = if (true) two else one\n\
+         steps = List(three)\nmore = import(\"steps/one.pkl\")\n\
+         function make(n) = new Config.Step { glob = n }",
+    );
+    for (code, expected) in [
+        ("a = All.on<caret>e", "one: Step"),
+        ("a = All.tw<caret>o", "two: Step"),
+        ("a = All.thre<caret>e", "three: Step"),
+        ("a = All.step<caret>s", "steps: List<Step>"),
+        ("a = import(\"All.pkl\").tw<caret>o", "two: Step"),
+        ("a = All.more.on<caret>e", "one: Step"),
+        ("a = All.steps.first.glo<caret>b", "glob: String"),
+        ("a = All.make(\"b\").glo<caret>b", "glob: String"),
+        (
+            "a = All.steps\nb = a.map((it) -> it.glo<caret>b)",
+            "glob: String",
+        ),
+        ("<caret>a = All.two", "a: Step"),
+    ] {
+        let main = format!("import \"All.pkl\"\n{code}");
+        let hover = hovered(&[step, one, all, ("main.pkl", &main)]);
+        assert_eq!(hover, expected, "{code}");
+    }
+}
+
+#[test]
+fn the_value_that_counts_is_the_last_one() {
+    let base = (
+        "base.pkl",
+        "open module base\na = 1\nb = a\nc: Int|String = 1",
+    );
+    let amending = ("amending.pkl", "amends \"base.pkl\"\na = \"x\"");
+    let extending = ("extending.pkl", "extends \"base.pkl\"\na = 1.5");
+    for (main, expected) in [
+        ("x = import(\"base.pkl\").<caret>a", "a: Int"),
+        ("x = import(\"base.pkl\").<caret>c", "c: Int|String"),
+        ("x = import(\"amending.pkl\").<caret>a", "a: \"x\""),
+        ("x = import(\"extending.pkl\").<caret>a", "a: Float"),
+        ("import \"amending.pkl\"\nx = amending.<caret>a", "a: \"x\""),
+        ("amends \"base.pkl\"\n<caret>a = true", "a: Boolean"),
+        ("amends \"base.pkl\"\n<caret>c = 2", "c: Int|String"),
+        ("extends \"base.pkl\"\na = true\nd = <caret>a", "a: Boolean"),
+    ] {
+        let hover = hovered(&[base, amending, extending, ("main.pkl", main)]);
+        assert_eq!(hover, expected, "{main}");
+    }
+}
+
+/// Another module could give it any other value.
+#[test]
+fn a_presumed_type_is_no_reason_to_report_anything() {
+    let text = "a = 1\nb: String = a\nc = a.missing\nd = a ?? 2";
+    assert_eq!(super::correct::problems(text), Vec::<String>::new());
+}
+
+#[test]
+fn types_are_followed_as_far_as_they_go() {
+    let mut text: String = (0..3000).map(|i| format!("p{i} = p{}\n", i + 1)).collect();
+    text += "p3000 = 1\na = <caret>p0";
+    assert_eq!(hovered(&[("main.pkl", &text)]), "p0: Int");
+}
+
+#[test]
+fn modules_that_are_made_of_each_other_are_no_trouble() {
+    let a = ("a.pkl", "x = import(\"b.pkl\").x");
+    let b = ("b.pkl", "x = import(\"a.pkl\").x");
+    let c = ("c.pkl", "x = import(\"c.pkl\").x.x.x");
+    for name in ["a", "c"] {
+        let main = format!("a = import(\"{name}.pkl\").x.<caret>x\nb = b");
+        let mut editor = Editor::empty();
+        for (name, text) in [a, b, c, ("main.pkl", &main)] {
+            editor.write(name, text);
+        }
+        editor.request().hover(editor.caret);
+    }
 }

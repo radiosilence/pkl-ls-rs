@@ -219,7 +219,7 @@ These are deliberate, and each is noted beside the test it departs from.
 
 **Fewer false reports.** pkl-lsp says that a condition is always true or false where its types suggest it; this server only where it cannot be otherwise. It does not repeat a mismatch for what is inside, does not report as missing what is still being downloaded, and does not take brackets in the prose of a doc comment for links.
 
-**Types.** Arithmetic goes by the class of its operands, so `Int + Float` is a `Float` and durations and data sizes keep their type. A member of a union has the types of all its alternatives. The variables of a `for` generator are not in scope in what it iterates over. Constraints are followed further.
+**Types.** Arithmetic goes by the class of its operands, so `Int + Float` is a `Float` and durations and data sizes keep their type. A member of a union has the types of all its alternatives. The variables of a `for` generator are not in scope in what it iterates over. Constraints are followed further. What has no written type is shown with that of its value, but no problem is reported because of it.
 
 **Projects.** Syncing is offered once for a project rather than for every file. A project that cannot be evaluated does not stop the others, and projects in directories ignored by git are left alone.
 

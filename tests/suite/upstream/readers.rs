@@ -274,7 +274,7 @@ fn problems(editor: &mut Editor, text: &str) -> Vec<String> {
     editor.write("main.pkl", text);
     loop {
         let request = editor.request();
-        let problems = diagnostics::check(&request.analysis, request.file);
+        let problems = diagnostics::check(request.analysis.workspace, request.file);
         let problems: Vec<_> = problems.into_iter().map(|it| it.message).collect();
         if !answer(&mut editor.workspace) {
             return problems;

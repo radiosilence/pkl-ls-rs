@@ -50,6 +50,8 @@ pub struct Analysis<'a> {
     /// The project whose dependencies count.
     pub project: Option<&'a Project>,
     pub base: Base<'a>,
+    /// Whether what has no type is taken to have that of its value.
+    presumes: bool,
     caches: Caches<'a>,
     /// What is being computed, to notice when that needs itself.
     active: RefCell<FxHashSet<(Node<'a>, Task)>>,
@@ -112,12 +114,22 @@ impl<K: Copy + Eq + Hash, V: Clone> Cache<K, V> {
 impl<'a> Analysis<'a> {
     pub fn new(workspace: &'a Workspace, file: &'a File) -> Self {
         Self {
+            presumes: false,
             workspace,
             project: workspace.project_of(&file.place),
             base: Base::find(workspace),
             caches: Caches::default(),
             active: RefCell::default(),
             depth: Cell::new(0),
+        }
+    }
+
+    /// One that takes what has no type to have that of its value. What amends or extends a module
+    /// can give it any other, so this is for showing what there is and not for finding mistakes.
+    pub fn presuming(workspace: &'a Workspace, file: &'a File) -> Self {
+        Self {
+            presumes: true,
+            ..Self::new(workspace, file)
         }
     }
 

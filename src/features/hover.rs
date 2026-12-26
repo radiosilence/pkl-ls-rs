@@ -4,7 +4,7 @@ use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
 use super::{Request, Subject, Target};
 use crate::{
-    analysis::{Deprecation, Element, Type},
+    analysis::{Deprecation, Element, Substitution, Type},
     syntax::{Kind, Node},
     workspace::File,
 };
@@ -47,10 +47,17 @@ impl<'a> Request<'a> {
         {
             return self.describe_definition(module);
         }
-        let access = subject.token.parent().filter(|it| it.kind().is_access());
-        let ty = access
-            .filter(|_| !definition.kind().is_type_def())
-            .map(|access| self.analysis.expr_type(access));
+        let mention = subject.token.parent();
+        let ty = mention.and_then(|it| match it.kind() {
+            _ if definition.kind().is_type_def() => None,
+            kind if kind.is_access() => Some(self.analysis.expr_type(it)),
+            // What overrides a property without a type has a value of its own.
+            kind if kind.is_property() && it != definition => {
+                let ty = self.analysis.definition_type(it, &Substitution::default());
+                (definition.declared_type().is_none() && !ty.is_unknown()).then_some(ty)
+            }
+            _ => None,
+        });
         self.describe(&self.signature(definition, ty), Some(definition))
     }
 
