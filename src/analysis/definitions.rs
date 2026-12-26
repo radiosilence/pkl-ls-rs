@@ -244,7 +244,7 @@ impl<'a> Analysis<'a> {
         };
         let mut query = self.query("this", None, object);
         let _ = self.each_fact(condition, true, bindings, &mut |step| query.step(step));
-        query.narrow(&element)
+        query.narrow(element)
     }
 
     /// The type of a parameter that is not given one where it is written.
@@ -325,7 +325,7 @@ impl<'a> Analysis<'a> {
         let this = self.declared_this_type(position, bindings);
         let mut query = self.query("this", None, this.clone());
         let _ = self.each_fact_of_this(position, bindings, &mut |step| query.step(step));
-        query.narrow(&this)
+        query.narrow(this)
     }
 
     fn declared_this_type(&self, position: Node<'a>, bindings: &Bindings<'a>) -> Type<'a> {

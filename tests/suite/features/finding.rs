@@ -103,6 +103,24 @@ fn a_whole_uri_is_encoded_whether_or_not_it_is_a_pattern() {
     }
 }
 
+#[test]
+fn a_pattern_finds_modules_among_thousands_of_files() {
+    let mut editor = Editor::empty();
+    let names: Vec<_> = (0..20_000).map(|index| format!("build/{index}")).collect();
+    let files = names.iter().map(|name| (name.as_str(), ""));
+    let entries: Vec<_> = files.chain([("src/a.pkl", "")]).collect();
+    editor.archive("all.jar", &entries);
+    editor.set_modulepath(&["all.jar"]);
+    editor.write("main.pkl", "");
+    let main = editor.request().file;
+    let matches = editor
+        .workspace
+        .locate_all("modulepath:/**.pkl", main, None);
+    let matches = matches.unwrap();
+    assert_eq!(matches.places.len(), 1);
+    assert!(!matches.exceeded);
+}
+
 /// What is no regular file may never end, or never begin.
 #[cfg(unix)]
 #[test]

@@ -138,12 +138,18 @@ impl Importer<'_> {
         } else {
             None
         };
-        same_form
-            .or_else(|| {
-                let path = self.workspace.relative_uri(self.new_place(), to)?;
-                Some(like(uri, path))
-            })
-            .or_else(|| Some(to.uri()))
+        // Without a path from one to the other, it is left as it is. The URI of a file would only
+        // be right on this machine.
+        same_form.or_else(|| Some(like(uri, self.path_to(to)?)))
+    }
+
+    fn path_to(&self, to: &Place) -> Option<String> {
+        let from = self.new_place();
+        self.workspace.relative_uri(from, to).or_else(|| {
+            // From outside of the module path, a path leads to any file.
+            let is_plain = !self.workspace.is_on_modulepath(from) && matches!(to, Place::Disk(_));
+            is_plain.then(|| from.parent()?.path_to(to)).flatten()
+        })
     }
 
     /// `.../path`, which leads to the first such path from the directories further up.
@@ -201,7 +207,7 @@ impl Importer<'_> {
         }
         // There is no path from a directory to itself, so it goes to something in there.
         let inside = new_directory.unwrap_or(directory).join("*")?;
-        let path = self.workspace.relative_uri(self.new_place(), &inside)?;
+        let path = self.path_to(&inside)?;
         let mut path = escape_pattern(path.strip_suffix('*')?);
         path.push_str(&pattern[start..]);
         Some(like(pattern, path))

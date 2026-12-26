@@ -62,7 +62,7 @@ impl<'a> Checker<'_, 'a> {
         let Some(matches) = self.analysis.glob_matches(import) else {
             return;
         };
-        if matches.exceeded {
+        if matches.places.len() == MAX_MATCHES && matches.exceeded {
             self.report(
                 string,
                 Severity::Hint,
@@ -72,7 +72,7 @@ impl<'a> Checker<'_, 'a> {
                 ),
             );
         }
-        if matches.places.is_empty() {
+        if matches.places.is_empty() && !matches.exceeded {
             self.warning(string, "Glob pattern has no matches");
         }
     }

@@ -7,15 +7,16 @@ use super::{Place, Workspace};
 /// As many modules as are looked at for one pattern.
 pub const MAX_MATCHES: usize = 300;
 
-/// How many files and directories are looked at for one pattern, so that `**/*/../**` ends and
-/// `/**` does not go through the whole disk.
-const MAX_VISITS: usize = 16_384;
+/// How many directories, and how much in them, is looked at for one pattern, so that
+/// `**/*/../**` ends and `/**` does not go through the whole disk.
+const MAX_DIRECTORIES: usize = 16_384;
+const MAX_ENTRIES: usize = 262_144;
 
 /// What a pattern matches.
 #[derive(Clone, Debug, Default)]
 pub struct Matches {
     pub places: Vec<Place>,
-    /// Whether there are more than [`MAX_MATCHES`].
+    /// Whether there are more than [`MAX_MATCHES`], or may be more as not all was looked at.
     pub exceeded: bool,
 }
 
@@ -28,7 +29,8 @@ impl Workspace {
         }
         let mut search = Search {
             workspace: self,
-            visits: 0,
+            directories: 0,
+            entries: 0,
             matches: Matches::default(),
         };
         if pattern.is_empty() {
@@ -36,6 +38,7 @@ impl Workspace {
         } else {
             let parts: Vec<_> = pattern.split('/').collect();
             search.expand(directory, &parts);
+            search.matches.exceeded |= search.is_over();
         }
         // What an external reader has may still be on its way.
         if !matches!(directory, Place::External { .. }) {
@@ -61,11 +64,16 @@ impl Workspace {
 
 struct Search<'w> {
     workspace: &'w Workspace,
-    visits: usize,
+    directories: usize,
+    entries: usize,
     matches: Matches,
 }
 
 impl Search<'_> {
+    fn is_over(&self) -> bool {
+        self.directories > MAX_DIRECTORIES || self.entries > MAX_ENTRIES
+    }
+
     fn expand(&mut self, directory: &Place, parts: &[&str]) {
         let Some((part, rest)) = parts.split_first() else {
             return;
@@ -112,13 +120,13 @@ impl Search<'_> {
         deep: bool,
         found: &mut Vec<Place>,
     ) {
-        self.visits += 1;
-        if self.visits > MAX_VISITS {
+        self.directories += 1;
+        if self.is_over() {
             return;
         }
         for child in self.workspace.children(directory) {
-            self.visits += 1;
-            if self.visits > MAX_VISITS {
+            self.entries += 1;
+            if self.is_over() {
                 return;
             }
             let path = format!("{path}{}", child.name());

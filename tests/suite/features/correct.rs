@@ -446,3 +446,24 @@ fn every_argument_after_the_first_is_of_the_type_of_the_last_parameter() {
     assert_correct("a = IntSeq(1, 2)\nb = \"c\".replaceAll(\"d\", \"e\")");
     assert_errors("b = \"c\".replaceAll(\"d\", 1)");
 }
+
+#[test]
+fn a_test_for_something_wider_takes_nothing_away() {
+    for text in [
+        "name: String?(this is NonNull && this.length > 0)",
+        "name: String?\nx = if (name is NonNull) name.length else 0",
+        "name: String\nx = if (name is Any(this != \"\")) name.length else 0",
+    ] {
+        assert_correct(text);
+    }
+    let classes =
+        "open class Animal { isAlive: Boolean }\nclass Dog extends Animal { name: String }";
+    assert_correct(&format!(
+        "{classes}\ndog: Dog\nx = if (dog is Animal(isAlive)) dog.name else \"\""
+    ));
+    // What is tested for still counts where it says more.
+    assert_correct(&format!(
+        "{classes}\nanimal: Animal\nx = if (animal is Dog(isAlive)) animal.name else \"\""
+    ));
+    assert_correct("xs: List\nx: Int = if (xs is List<String>) xs.first.length else 0");
+}

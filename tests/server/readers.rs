@@ -112,6 +112,20 @@ fn a_reader_that_does_not_work_is_reported() {
 }
 
 #[test]
+fn a_reader_that_will_not_stop_is_not_started_for_every_module() {
+    let folder = tempfile::tempdir().unwrap();
+    let starts = folder.path().join("starts");
+    let script = "echo >> \"$0\"; exec >&-; exec sleep 30";
+    let mut client = start(json!({
+        "gone": { "executable": "/bin/sh", "arguments": ["-c", script, starts] },
+    }));
+    let text = "a = import(\"gone:/a\")\nb = import(\"gone:/b\")\nc = import(\"gone:/c\")\n";
+    let main = client.open("main.pkl", text);
+    client.expect_problems(&main, &["Cannot resolve import."; 3]);
+    assert_eq!(std::fs::read_to_string(starts).unwrap().lines().count(), 1);
+}
+
+#[test]
 fn a_reader_that_crashed_is_started_again_later() {
     let mut client = start(json!({ "animals": reader("animals") }));
     let crash = client.open("crash.pkl", "foo = import(\"animals:/crash.pkl\")");

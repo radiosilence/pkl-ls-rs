@@ -2,7 +2,7 @@
 
 use std::ops::ControlFlow;
 
-use super::{Analysis, Bindings, Element, Lookup, Step, Substitution, Type, TypeKind};
+use super::{Analysis, Bindings, Element, Lookup, Step, Substitution, Type, TypeKind, Value};
 use crate::syntax::{Kind, Node};
 
 /// Finds the type of the first thing with some name.
@@ -18,6 +18,8 @@ pub(super) struct Query<'q, 'a> {
     pub keeps_variables: bool,
     is_non_null: bool,
     excluded: Vec<Type<'a>>,
+    /// What the nearest test that holds says it is.
+    tested: Option<Type<'a>>,
     result: Option<Type<'a>>,
 }
 
@@ -37,6 +39,7 @@ impl<'a> Analysis<'a> {
             keeps_variables: false,
             is_non_null: false,
             excluded: Vec::new(),
+            tested: None,
             result: None,
         }
     }
@@ -82,17 +85,30 @@ impl<'a> Analysis<'a> {
 
 impl<'a> Query<'_, 'a> {
     pub fn found(self) -> Option<Type<'a>> {
-        self.result
+        let tested = || Some(self.narrowed(self.tested.clone()?));
+        self.result.clone().or_else(tested)
     }
 
     /// What a value of type `ty` is known to be, once every fact about it was taken in.
-    pub fn narrow(self, ty: &Type<'a>) -> Type<'a> {
-        match &self.result {
-            Some(tested) if !tested.is_unknown() && !self.analysis.is_always(ty, tested) => {
-                tested.clone()
+    pub fn narrow(&self, ty: Type<'a>) -> Type<'a> {
+        let analysis = self.analysis;
+        let ty = match &self.tested {
+            Some(tested) if !tested.is_unknown() && !analysis.is_always(&ty, tested) => {
+                // A test for something wider, such as `NonNull`, only adds its conditions.
+                if ty.has_unknown() || !analysis.is_subtype(&ty, tested) {
+                    tested.clone()
+                } else if [tested, &analysis.unaliased(tested)]
+                    .into_iter()
+                    .any(|it| analysis.failed_condition(it, Some(&Value::Null)).is_some())
+                {
+                    analysis.non_null(&ty)
+                } else {
+                    ty
+                }
             }
-            _ => self.narrowed(ty.clone()),
-        }
+            _ => ty,
+        };
+        self.narrowed(ty)
     }
 
     /// Takes in one thing found on the way out from where the name is.
@@ -113,9 +129,10 @@ impl<'a> Query<'_, 'a> {
                     .type_of(Some(ty), &self.substitution(bindings));
                 if !holds {
                     self.excluded.push(ty);
-                    return ControlFlow::Continue(());
+                } else if self.tested.is_none() {
+                    self.tested = Some(ty);
                 }
-                ty
+                return ControlFlow::Continue(());
             }
             Step::Element {
                 name,
@@ -125,7 +142,7 @@ impl<'a> Query<'_, 'a> {
             } if name == self.name => self.type_of_element(&element, bindings),
             _ => return ControlFlow::Continue(()),
         };
-        self.result = Some(self.narrowed(ty));
+        self.result = Some(self.narrow(ty));
         ControlFlow::Break(())
     }
 

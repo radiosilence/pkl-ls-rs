@@ -19,8 +19,8 @@ use crate::workspace::{Element, ReaderCommand, ReaderKind, Spec};
 use message::{Answer, Question};
 use process::Process;
 
-/// How long a reader that failed is left alone, so that not everything that waits for it does so
-/// in vain.
+/// How long a reader that failed is left alone at least, so that not everything that waits for it
+/// does so in vain. One that took long to fail is left alone for ten times as long.
 const REST: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -47,7 +47,7 @@ pub struct Readers {
 
 #[derive(Default)]
 struct Running {
-    /// The process, or when it failed and why.
+    /// The process, or until when it is left alone and why.
     process: Option<Result<Process, (Instant, ReaderError)>>,
     specs: FxHashMap<(ReaderKind, String), Option<Spec>>,
 }
@@ -58,12 +58,12 @@ impl Running {
         command: &ReaderCommand,
         question: &Question<'_>,
     ) -> Result<Answer, ReaderError> {
-        let has_rested =
-            matches!(&self.process, Some(Err((failed, _))) if failed.elapsed() >= REST);
+        let has_rested = matches!(&self.process, Some(Err((until, _))) if Instant::now() >= *until);
         if has_rested {
             self.process = None;
         }
-        let failed = |error| (Instant::now(), error);
+        let begun = Instant::now();
+        let failed = |error| (Instant::now() + REST.max(begun.elapsed() * 10), error);
         let process = self
             .process
             .get_or_insert_with(|| Process::start(command).map_err(failed));
@@ -77,7 +77,9 @@ impl Running {
             }) => Err(ReaderError::Refused(error)),
             Ok(answer) => Ok(answer),
             Err(error) => {
-                *process = Err(failed(error.clone()));
+                // Stopping the process can take a while too.
+                self.process = None;
+                self.process = Some(Err(failed(error.clone())));
                 Err(error)
             }
         }

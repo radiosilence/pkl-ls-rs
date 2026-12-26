@@ -185,6 +185,23 @@ fn imports_that_are_not_relative_follow_too() {
 }
 
 #[test]
+fn an_import_leads_back_to_the_module_path_from_outside_of_it() {
+    let mut editor = Editor::empty();
+    editor.set_modulepath(&["src"]);
+    editor.write("src/b.pkl", "");
+    editor.write("src/a.pkl", "import \"b.pkl\"");
+    assert_eq!(
+        after_moves(&editor, &[("src/a.pkl", "tools/a.pkl")], "src/a.pkl"),
+        "import \"../src/b.pkl\""
+    );
+    // From inside, nothing outside can be reached by a path.
+    assert_eq!(
+        after_moves(&editor, &[("src/b.pkl", "b.pkl")], "src/a.pkl"),
+        "import \"b.pkl\""
+    );
+}
+
+#[test]
 fn imports_from_a_dependency_follow_inside_of_it() {
     let mut editor = Editor::empty();
     editor.write("birds/PklProject", "amends \"pkl:Project\"");
