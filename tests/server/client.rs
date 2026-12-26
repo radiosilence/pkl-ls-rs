@@ -24,7 +24,8 @@ pub struct Client {
     /// What was received while waiting for something else.
     notices: VecDeque<Value>,
     pub capabilities: Value,
-    settings: Value,
+    /// What `workspace/configuration` is answered with from now on.
+    pub settings: Value,
     requests: i64,
     version: i64,
     pub folder: TempDir,
@@ -34,7 +35,8 @@ pub struct Client {
 pub struct Setup {
     pub capabilities: Value,
     pub options: Value,
-    /// What `workspace/configuration` is answered with, by the name of each setting.
+    /// What `workspace/configuration` is answered with, by the name of each setting. It is not
+    /// answered at all if this is null.
     pub settings: Value,
     pub folder: TempDir,
     /// What `PATH` is, so that no test finds a `pkl` that it was not given.
@@ -239,6 +241,9 @@ impl Client {
                 .recv_timeout(PATIENCE)
                 .unwrap_or_else(|error| panic!("waiting for {what}: {error}"));
             if message["method"] == "workspace/configuration" {
+                if self.settings.is_null() {
+                    continue;
+                }
                 let items = message["params"]["items"].as_array().unwrap().iter();
                 let values = items.map(|item| {
                     let section = item["section"].as_str().unwrap();
@@ -267,6 +272,21 @@ impl Client {
     pub fn vanish(&mut self) -> ExitStatus {
         self.input = None;
         self.server.wait().unwrap()
+    }
+
+    /// Closes the editor and opens it again in the same folder.
+    pub fn restart(mut self) -> Self {
+        self.request("shutdown", Value::Null);
+        self.notify("exit", Value::Null);
+        self.wait_for_exit();
+        let folder = std::mem::replace(&mut self.folder, tempfile::tempdir().unwrap());
+        let setup = Setup {
+            settings: self.settings.take(),
+            path: folder.path().join("cache/bin"),
+            folder,
+            ..Setup::default()
+        };
+        setup.start()
     }
 
     pub fn wait_for_exit(&mut self) -> ExitStatus {

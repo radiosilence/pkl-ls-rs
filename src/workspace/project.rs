@@ -106,8 +106,10 @@ impl Project {
 impl Workspace {
     /// The nearest directory around a file that is a project, synced or not.
     pub fn project_directory(&self, place: &Place) -> Option<PathBuf> {
-        let Place::Disk(path) = place else {
-            return None;
+        let path = match place {
+            Place::Disk(path) => path,
+            Place::External { project, .. } => return Some(project.as_ref()?.to_path_buf()),
+            _ => return None,
         };
         path.ancestors()
             .skip(usize::from(!path.is_dir()))

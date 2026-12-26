@@ -36,7 +36,19 @@ impl<'a> Checker<'_, 'a> {
                 split_scheme(&own_uri).map(|(scheme, _)| scheme)
             }
         };
-        if let Some(scheme @ ("pkl" | "http" | "https")) = scheme {
+        let reader = scheme.and_then(|it| {
+            let analysis = self.analysis;
+            analysis.workspace.reader_from(it, file, analysis.project)
+        });
+        let is_globbable = match (&reader, scheme) {
+            // What the reader can do may not be known yet, or it may not work at all.
+            (Some(reader), _) => !matches!(
+                self.analysis.workspace.spec(reader),
+                Some(Ok(spec)) if !spec.is_globbable
+            ),
+            (None, scheme) => !matches!(scheme, Some("pkl" | "http" | "https")),
+        };
+        if let Some(scheme) = scheme.filter(|_| !is_globbable) {
             self.warning(string, format!("Scheme {scheme} is not globbable"));
             return;
         }

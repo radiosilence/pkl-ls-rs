@@ -1,7 +1,7 @@
 //! From the URI in an import to the module it names.
 
 use super::{
-    Dependency, File, Matches, PackageUri, Place, Project, Uri, Workspace, place::relative,
+    Dependency, File, Matches, PackageUri, Place, Project, Reader, Uri, Workspace, place::relative,
     split_scheme,
 };
 
@@ -35,14 +35,21 @@ impl Workspace {
             "modulepath" => {
                 self.resolve_on_modulepath(&parsed.decoded_path(), self.project_of(&from.place))
             }
-            _ => None,
+            scheme => {
+                let reader = self.reader_from(scheme, from, project)?;
+                Some(Place::External {
+                    uri: parsed,
+                    project: reader.project,
+                })
+            }
         }
     }
 
     fn locate_relative(&self, path: &str, from: &File, project: Option<&Project>) -> Option<Place> {
         match &from.place {
             Place::Https(uri) => Some(Place::Https(uri.join(path))),
-            Place::Disk(_) | Place::Archive { .. } => {
+            Place::External { uri, .. } if uri.is_opaque() || path.starts_with('@') => None,
+            Place::Disk(_) | Place::Archive { .. } | Place::External { .. } => {
                 if let Some(path) = path.strip_prefix(".../") {
                     return self.locate_above(&from.place, path);
                 }
@@ -61,7 +68,7 @@ impl Workspace {
         let above = std::iter::successors(from.parent()?.parent(), Place::parent);
         above
             .filter_map(|directory| self.resolve(&directory, path))
-            .find(|place| place != from)
+            .find(|place| place != from && self.module(place).is_some())
     }
 
     /// The root of the dependency that `@foo/bar.pkl` is in, and the rest of the path.
@@ -129,10 +136,15 @@ impl Workspace {
 
     /// The modules that a pattern in `from` matches, or `None` for a URI that cannot be one.
     pub fn locate_all(&self, uri: &str, from: &File, project: Option<&Project>) -> Option<Matches> {
-        let directory = from.place.parent()?;
         if uri.starts_with("...") {
             return None;
         }
+        if let Some((scheme, rest)) = split_scheme(uri)
+            && let Some(reader) = self.reader_from(scheme, from, project)
+        {
+            return self.locate_all_external(&reader, rest);
+        }
+        let directory = from.place.parent()?;
         let Some((scheme, rest)) = split_scheme(uri) else {
             return match &from.place {
                 Place::Disk(_) if uri.starts_with('/') && !self.is_on_modulepath(&from.place) => {
@@ -143,6 +155,10 @@ impl Workspace {
                     Some(self.glob(&root, path))
                 }
                 Place::Disk(_) | Place::Archive { .. } => Some(self.glob(&directory, uri)),
+                Place::External { .. } => match uri.strip_prefix('/') {
+                    Some(path) => Some(self.glob(&directory.join("/")?, path)),
+                    None => Some(self.glob(&directory, uri)),
+                },
                 _ => None,
             };
         };
@@ -168,5 +184,23 @@ impl Workspace {
             }
             _ => None,
         }
+    }
+    /// The modules of an external reader that a pattern after its scheme matches.
+    fn locate_all_external(&self, reader: &Reader, pattern: &str) -> Option<Matches> {
+        let spec = self.spec(reader)?.as_ref().ok()?;
+        if !spec.is_globbable {
+            return None;
+        }
+        let matches = if spec.has_hierarchical_uris {
+            let (authority, path) = match pattern.strip_prefix("//") {
+                Some(rest) => rest.split_once('/')?,
+                None => ("", pattern.strip_prefix('/')?),
+            };
+            self.glob(&reader.root(authority), path)
+        } else {
+            self.glob_names(&reader.everything(), pattern)
+        };
+        // Until every directory is known there may be more.
+        (!self.awaits_listing()).then_some(matches)
     }
 }

@@ -8,6 +8,7 @@ mod extends;
 mod fix;
 mod members;
 mod modifiers;
+mod readers;
 mod suppression;
 mod syntax;
 mod typecheck;
@@ -36,6 +37,7 @@ pub enum Group {
     TypeMismatch,
     UnresolvedElement,
     UnsupportedFeature,
+    ExternalReaderError,
 }
 
 impl Group {
@@ -44,6 +46,7 @@ impl Group {
             Self::TypeMismatch => "TypeMismatch",
             Self::UnresolvedElement => "UnresolvedElement",
             Self::UnsupportedFeature => "UnsupportedFeature",
+            Self::ExternalReaderError => "ExternalReaderError",
         }
     }
 }
@@ -62,6 +65,18 @@ pub struct Diagnostic<'a> {
 }
 
 impl<'a> Diagnostic<'a> {
+    fn new(node: Node<'a>, severity: Severity, message: impl Into<String>) -> Self {
+        Self {
+            node,
+            range: node.range(),
+            severity,
+            message: message.into(),
+            group: None,
+            is_unnecessary: false,
+            fixes: Vec::new(),
+        }
+    }
+
     /// Marks other text than the whole node.
     fn at(&mut self, range: Range<usize>) -> &mut Self {
         self.range = range;
@@ -93,6 +108,7 @@ pub fn check<'a>(analysis: &Analysis<'a>, file: &'a File) -> Vec<Diagnostic<'a>>
     checker.check_modifiers();
     checker.check_members();
     checker.check_uris();
+    checker.check_readers();
     checker.check_syntax();
     checker.check_expr_types();
     checker.check_accesses();
@@ -120,15 +136,8 @@ impl<'a> Checker<'_, 'a> {
         severity: Severity,
         message: impl Into<String>,
     ) -> &mut Diagnostic<'a> {
-        self.found.push_mut(Diagnostic {
-            node,
-            range: node.range(),
-            severity,
-            message: message.into(),
-            group: None,
-            is_unnecessary: false,
-            fixes: Vec::new(),
-        })
+        self.found
+            .push_mut(Diagnostic::new(node, severity, message))
     }
 
     fn error(&mut self, node: Node<'a>, message: impl Into<String>) -> &mut Diagnostic<'a> {

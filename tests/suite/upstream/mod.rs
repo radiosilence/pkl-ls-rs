@@ -9,4 +9,5 @@ mod module_names;
 mod names;
 mod packages;
 mod parser;
+mod readers;
 mod snippets;

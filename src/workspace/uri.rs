@@ -54,6 +54,15 @@ impl Uri {
         self.fragment.as_deref().map(decode)
     }
 
+    /// The directory that this is in, or `None` for the root and for what has no hierarchy.
+    pub fn parent(&self) -> Option<Self> {
+        if self.is_opaque() {
+            return None;
+        }
+        let parent = self.join(if self.path.ends_with('/') { ".." } else { "." });
+        (parent != *self).then_some(parent)
+    }
+
     /// Follows a relative path from here, as a browser follows a link.
     pub fn join(&self, relative: &str) -> Self {
         let path = if relative.starts_with('/') {

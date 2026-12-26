@@ -3,18 +3,21 @@
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
-use lsp_types::{ConfigurationItem, ConfigurationParams, request::WorkspaceConfiguration};
-use serde::de::DeserializeOwned;
+use lsp_types::{
+    Command, ConfigurationItem, ConfigurationParams, MessageType, notification::Notification,
+    request::WorkspaceConfiguration,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{Server, outbox::Question};
 use crate::{format::GrammarVersion, sync::Cli, workspace::Settings};
 
-const CLI_PATH: &str = "pkl.cli.path";
+pub(super) const CLI_PATH: &str = "pkl.cli.path";
 const GRAMMAR_VERSION: &str = "pkl.formatter.grammarVersion";
 const MODULEPATH: &str = "pkl.modulepath";
 const EXCLUDED: &str = "pkl.projects.excludedDirectories";
-const READERS: &str = "pkl.externalModuleReaders";
+pub(super) const READERS: &str = "pkl.externalModuleReaders";
 
 const SECTIONS: [&str; 5] = [CLI_PATH, GRAMMAR_VERSION, MODULEPATH, EXCLUDED, READERS];
 
@@ -77,12 +80,60 @@ impl Server {
         tracing::debug!(?settings, "took the settings");
         self.has_settings = true;
         if settings != *self.workspace.settings() {
+            let has_other_readers = settings.readers != self.workspace.settings().readers;
             self.workspace.set_settings(settings);
+            if has_other_readers {
+                self.forget_readers();
+                self.check_readers();
+            }
             self.found = None;
             self.change_everything();
         }
         self.offer_sync();
         self.answer_waiting();
+    }
+}
+
+/// `pkl/actionableNotification`, a message with buttons that run commands in the editor.
+enum ActionableNotification {}
+
+#[derive(Deserialize, Serialize)]
+struct ActionableParams {
+    #[serde(rename = "type")]
+    typ: MessageType,
+    message: String,
+    commands: Vec<Command>,
+}
+
+impl Notification for ActionableNotification {
+    type Params = ActionableParams;
+    const METHOD: &'static str = "pkl/actionableNotification";
+}
+
+impl Server {
+    /// Shows a message with a button that leads to a setting, or another message to an editor
+    /// that cannot open settings.
+    pub(super) fn offer_setting(
+        &self,
+        typ: MessageType,
+        message: &str,
+        otherwise: &str,
+        button: &str,
+        setting: &str,
+    ) {
+        if !self.abilities.opens_settings {
+            return self.outbox.show(typ, otherwise);
+        }
+        self.outbox
+            .notify::<ActionableNotification>(ActionableParams {
+                typ,
+                message: message.into(),
+                commands: vec![Command {
+                    title: button.into(),
+                    command: "pkl.configure".into(),
+                    arguments: Some(vec![setting.into()]),
+                }],
+            });
     }
 }
 

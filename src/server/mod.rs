@@ -12,13 +12,14 @@ mod jobs;
 mod outbox;
 mod problems;
 mod projects;
+mod readers;
 mod requests;
 
 use std::{
     collections::{HashMap, VecDeque},
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Result, bail};
@@ -31,7 +32,7 @@ use serde_json::json;
 
 use crate::{
     features::Client,
-    workspace::{Found, PackageUri, Place, Workspace},
+    workspace::{Found, PackageUri, Place, Want, Workspace},
 };
 use client::Abilities;
 use jobs::{Event, Jobs};
@@ -41,6 +42,10 @@ use problems::Published;
 /// The stack of the loop. What a module's nesting allows for is far less, but frames are large
 /// without optimisations.
 const STACK: usize = 128 << 20;
+
+/// How long an editor can take to say what the settings are. If it does so later, they are taken
+/// then.
+const SETTINGS_PATIENCE: Duration = Duration::from_secs(2);
 
 struct Server {
     workspace: Workspace,
@@ -58,13 +63,14 @@ struct Server {
     published: FxHashMap<Place, Published>,
     /// Requests that need something that is on its way: a module, or the settings.
     waiting: Vec<Request>,
-    /// How many modules are on their way.
+    /// How many modules, or things to know of external readers, are on their way.
     fetching: usize,
     /// What is in the workspace's folders, once something needed to know.
     found: Option<Found>,
     /// When files were last looked at for changes, if nothing tells of those.
     refreshed: Option<Instant>,
     has_settings: bool,
+    started: Instant,
     sync: projects::Sync,
     /// Who asked for each package that is being downloaded.
     downloads: HashMap<PackageUri, Vec<RequestId>>,
@@ -77,6 +83,8 @@ enum Next {
     Event(Event),
     /// There is nothing to answer, so there is time to look for problems.
     Idle,
+    /// The editor did not say what the settings are.
+    NoSettings,
     Closed,
 }
 
@@ -131,6 +139,7 @@ impl Server {
             found: None,
             refreshed: None,
             has_settings: false,
+            started: Instant::now(),
             sync: projects::Sync::default(),
             downloads: HashMap::new(),
             is_shut_down: false,
@@ -174,6 +183,10 @@ impl Server {
                 Next::Idle => {
                     self.guard(Self::check_next);
                 }
+                Next::NoSettings => {
+                    tracing::warn!("the editor keeps the settings to itself");
+                    self.guard(|server| server.take_settings(&serde_json::Value::Null));
+                }
                 Next::Closed => bail!("the editor closed the connection"),
             }
             self.fetch_wanted();
@@ -190,7 +203,16 @@ impl Server {
         };
         // The sender is this server's own, so there is always one.
         let event = |event: Result<_, _>| event.map_or(Next::Idle, Next::Event);
-        if self.stale.is_empty() {
+        if !self.has_settings {
+            // Without them there may be readers or directories that nothing is known of, so what
+            // is wrong with a document cannot be told yet.
+            let left = SETTINGS_PATIENCE.saturating_sub(self.started.elapsed());
+            select! {
+                recv(self.messages) -> it => message(it),
+                recv(self.jobs.events) -> it => event(it),
+                default(left) => Next::NoSettings,
+            }
+        } else if self.stale.is_empty() {
             select! {
                 recv(self.messages) -> it => message(it),
                 recv(self.jobs.events) -> it => event(it),
@@ -227,7 +249,7 @@ impl Server {
             let error = Err((ErrorCode::InvalidRequest, message));
             return self.outbox.answer(request.id, error);
         }
-        if !self.has_settings && needs_settings(&request.method) {
+        if !self.has_settings {
             return self.waiting.push(request);
         }
         self.refresh_unwatched();
@@ -263,8 +285,11 @@ impl Server {
 
     fn react(&mut self, event: Event) {
         match event {
-            Event::Fetched(place, text) => {
-                self.workspace.deliver(place, text);
+            Event::Fetched(delivery) => {
+                if let Some(delivery) = delivery {
+                    self.check_reader(&delivery);
+                    self.workspace.deliver(delivery);
+                }
                 self.fetching -= 1;
                 if self.fetching == 0 {
                     self.change_everything();
@@ -286,8 +311,13 @@ impl Server {
     fn fetch_wanted(&mut self) {
         let wanted = self.workspace.take_wanted();
         self.fetching += wanted.len();
-        for place in wanted {
-            self.jobs.fetch(place);
+        for want in wanted {
+            let reader = match &want {
+                Want::Reader(reader) => Some(reader.clone()),
+                Want::Module(place) | Want::Listing(place) => place.reader(),
+            };
+            let command = reader.and_then(|reader| self.workspace.reader_command(&reader));
+            self.jobs.fetch(want, command);
         }
     }
 
@@ -302,6 +332,7 @@ impl Server {
         self.sync.remember(&projects);
         self.workspace.set_folders(folders);
         self.workspace.set_projects(projects);
+        self.forget_readers();
         self.found = None;
         self.change_everything();
     }
@@ -313,20 +344,6 @@ fn directory(uri: &Url) -> Option<PathBuf> {
         Place::Disk(path) => Some(path),
         _ => None,
     }
-}
-
-/// Whether what a request does depends on the settings, which come some time after the start.
-fn needs_settings(method: &str) -> bool {
-    use lsp_types::request::{ExecuteCommand, Formatting, RangeFormatting};
-
-    [
-        ExecuteCommand::METHOD,
-        Formatting::METHOD,
-        RangeFormatting::METHOD,
-        "pkl/downloadPackage",
-        "pkl/syncProjects",
-    ]
-    .contains(&method)
 }
 
 fn cancels(message: &Message, id: &RequestId) -> bool {

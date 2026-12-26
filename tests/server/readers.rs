@@ -1,0 +1,124 @@
+//! External readers, which are processes. Here it is this very test program that is one.
+
+use std::{
+    fs::OpenOptions,
+    io::{Write, stdin},
+};
+
+use serde_json::{Value, json};
+
+use crate::client::{Client, Setup};
+
+/// Runs as an external reader when a test starts it as one. Its answers go where the output of
+/// tests does not.
+#[test]
+#[ignore = "other tests start this"]
+fn serve() {
+    let served = std::env::var("SERVED").expect("this is started by a test");
+    let mut output = OpenOptions::new().write(true).open("/dev/fd/3").unwrap();
+    let mut input = stdin().lock();
+    while let Ok((code, question)) = rmp_serde::from_read::<_, (u8, Value)>(&mut input) {
+        let uri = question["uri"].as_str().unwrap_or_default();
+        let answer = match code {
+            0x28 if uri == format!("{served}:/dog.pkl") => json!({ "contents": DOG }),
+            0x28 => json!({ "error": "there is no such module" }),
+            0x2C => json!({ "pathElements": [{ "name": "dog.pkl", "isDirectory": false }] }),
+            0x2E if question["scheme"] == *served => json!({ "spec": {
+                "scheme": served,
+                "hasHierarchicalUris": true,
+                "isGlobbable": true,
+                "isLocal": true,
+            }}),
+            0x2E | 0x30 => json!({}),
+            0x32 => return,
+            code => panic!("nobody sends {code:#x}"),
+        };
+        let mut answer = answer;
+        answer["requestId"] = question["requestId"].clone();
+        answer["evaluatorId"] = question["evaluatorId"].clone();
+        let message = rmp_serde::to_vec_named(&(code + 1, answer)).unwrap();
+        if output.write_all(&message).is_err() {
+            return;
+        }
+    }
+}
+
+const DOG: &str = "/// It barks.\nsound: String = \"woof\"\n";
+const MAIN: &str = "import \"animals:/dog.pkl\"\n\nfoo = dog.sound\n";
+
+/// How to start this program as a reader for a scheme.
+fn reader(served: &str) -> Value {
+    let script = "SERVED=\"$1\" exec \"$0\" readers::serve --exact --ignored --nocapture \
+                  3>&1 >/dev/null";
+    let program = std::env::current_exe().unwrap();
+    json!({ "executable": "/bin/sh", "arguments": ["-c", script, program, served] })
+}
+
+fn start(readers: Value) -> Client {
+    let setup = Setup {
+        settings: json!({ "pkl.externalModuleReaders": readers }),
+        ..Setup::default()
+    };
+    setup.start()
+}
+
+#[test]
+fn a_module_of_a_reader_is_like_any_other() {
+    let mut client = start(json!({ "animals": reader("animals") }));
+    let main = client.open("main.pkl", MAIN);
+    assert_eq!(client.problems(&main), [""; 0]);
+    let links = client.at("textDocument/definition", &main, 2, 12);
+    let uri = &links[0]["targetUri"];
+    assert_eq!(uri, "pkl-lsp://external_reader/animals%3A%2Fdog.pkl.pkl");
+    let text = client.request("pkl/fileContents", json!({ "uri": uri }));
+    assert_eq!(text, DOG);
+    let hover = client.at("textDocument/hover", &main, 2, 12);
+    assert!(hover.to_string().contains("It barks."), "{hover}");
+}
+
+#[test]
+fn what_a_reader_has_is_offered() {
+    let mut client = start(json!({ "animals": reader("animals") }));
+    let main = client.open("main.pkl", "import \"animals:/\"\n");
+    let offered = client.at("textDocument/completion", &main, 0, 17);
+    assert!(offered.to_string().contains("dog.pkl"), "{offered}");
+}
+
+#[test]
+fn a_reader_that_does_not_work_is_reported() {
+    let command = |executable: &str, arguments: Value| json!({ "gone": { "executable": executable, "arguments": arguments } });
+    let is_none = "The executable isn't an external reader: ";
+    for (readers, expected) in [
+        (
+            command("/nowhere/reader", json!([])),
+            "The executable can't be started: ",
+        ),
+        (command(" ", json!([])), "The executable is empty."),
+        (command("/bin/echo", json!(["hello"])), is_none),
+        (command("/usr/bin/true", json!([])), is_none),
+        (
+            json!({ "gone": reader("other") }),
+            "This reader does not support the scheme \"gone\".",
+        ),
+    ] {
+        let mut client = start(readers);
+        let message = client.expect("window/showMessage");
+        let message = message["params"]["message"].as_str().unwrap();
+        let expected = format!("Invalid external module reader for scheme \"gone\". {expected}");
+        assert!(message.starts_with(&expected), "{message}");
+    }
+}
+
+#[test]
+fn readers_are_started_anew_when_the_settings_change() {
+    let mut client = start(json!({ "animals": reader("other") }));
+    let main = client.open("main.pkl", MAIN);
+    let problems = client.problems(&main);
+    assert_eq!(problems, ["Cannot resolve import."]);
+    client.settings = json!({ "pkl.externalModuleReaders": { "animals": reader("animals") } });
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({ "settings": null }),
+    );
+    while !client.problems(&main).is_empty() {}
+}

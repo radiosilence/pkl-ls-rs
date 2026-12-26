@@ -10,8 +10,9 @@ use std::{
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
+    readers::{ReaderError, Readers},
     sync::{Cli, CliError, Synced, sync},
-    workspace::{Found, PackageUri, Place, Uri, discover},
+    workspace::{Delivery, Found, PackageUri, Place, ReaderCommand, Uri, Want, discover},
 };
 
 /// How long a module from the web can take.
@@ -20,45 +21,79 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// The size from which something from the web is taken not to be a module.
 const MAX_SIZE: u64 = 16 << 20;
 
+/// How many modules are got at the same time.
+const WORKERS: usize = 8;
+
 /// What became of a job.
 pub enum Event {
-    Fetched(Place, Option<String>),
+    /// Something that was wanted, or `None` if by now it would be from a reader of the past.
+    Fetched(Option<Delivery>),
     Downloaded(PackageUri, Result<(), CliError>),
     Synced(Synced),
 }
 
+type Fetch = Box<dyn FnOnce() -> Event + Send>;
+
 pub struct Jobs {
     sender: Sender<Event>,
     pub events: Receiver<Event>,
+    fetches: Sender<Fetch>,
+    /// What the workers take their work from.
+    queue: Receiver<Fetch>,
+    workers: usize,
+    readers: Arc<Readers>,
 }
 
 impl Jobs {
     pub fn new() -> Self {
         let (sender, events) = unbounded();
-        Self { sender, events }
-    }
-
-    fn start(&self, name: &str, job: impl FnOnce() -> Event + Send + 'static) {
-        let sender = self.sender.clone();
-        let started = std::thread::Builder::new()
-            .name(name.into())
-            // Nobody is left to hear of it once the server stops.
-            .spawn(move || drop(sender.send(job())));
-        if let Err(error) = started {
-            tracing::error!(%error, name, "cannot start a thread");
+        let (fetches, queue) = unbounded();
+        Self {
+            sender,
+            events,
+            fetches,
+            queue,
+            workers: 0,
+            readers: Arc::default(),
         }
     }
 
-    pub fn fetch(&self, place: Place) {
-        self.start("fetch", move || {
-            let text = match &place {
-                Place::Https(uri) => fetch(uri)
-                    .inspect_err(|error| tracing::warn!(%uri, "cannot fetch a module: {error:#}"))
-                    .ok(),
-                _ => None,
+    /// Runs a job on a thread of its own.
+    fn start(&self, name: &str, job: impl FnOnce() -> Event + Send + 'static) {
+        let sender = self.sender.clone();
+        // Nobody is left to hear of it once the server stops.
+        spawn(name, move || drop(sender.send(job())));
+    }
+
+    /// Gets something for the workspace. What is wanted of a reader needs the command to start it.
+    pub fn fetch(&mut self, want: Want, command: Option<ReaderCommand>) {
+        let readers = Arc::downgrade(&self.readers);
+        let fetch = Box::new(move || {
+            let Some(command) = command else {
+                return Event::Fetched(Some(fetch_from_web(want)));
             };
-            Event::Fetched(place, text)
+            let delivery = readers.upgrade().map(|it| ask_reader(&it, &command, want));
+            // What a reader said that was stopped meanwhile says nothing about the next one.
+            Event::Fetched(delivery.filter(|_| readers.strong_count() > 0))
         });
+        if self.fetches.send(fetch).is_ok() && self.workers < WORKERS {
+            self.workers += 1;
+            let (queue, sender) = (self.queue.clone(), self.sender.clone());
+            spawn("fetch", move || {
+                for fetch in queue {
+                    if sender.send(fetch()).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    }
+
+    /// Stops all external readers. Those needed from here on are started anew.
+    pub fn stop_readers(&mut self) {
+        let old = std::mem::take(&mut self.readers);
+        // It takes a moment for them to stop.
+        spawn("stop readers", move || drop(old));
     }
 
     pub fn download(&self, cli: Cli, package: PackageUri, cache: PathBuf) {
@@ -73,6 +108,54 @@ impl Jobs {
             let Found { projects, .. } = discover(&folders, &excluded);
             Event::Synced(sync(&cli, &folders, &projects, &cache))
         });
+    }
+}
+
+fn spawn(name: &str, run: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new().name(name.into());
+    if let Err(error) = thread.spawn(run) {
+        tracing::error!(%error, name, "cannot start a thread");
+    }
+}
+
+fn fetch_from_web(want: Want) -> Delivery {
+    match want {
+        Want::Module(place) => {
+            let text = match &place {
+                Place::Https(uri) => fetch(uri)
+                    .inspect_err(|error| tracing::warn!(%uri, "cannot fetch a module: {error:#}"))
+                    .ok(),
+                _ => None,
+            };
+            Delivery::Module(place, text)
+        }
+        // Only a reader has these, and there is none.
+        Want::Listing(place) => Delivery::Listing(place, Vec::new()),
+        Want::Reader(reader) => Delivery::Reader(reader, Err("It is not declared any more".into())),
+    }
+}
+
+fn ask_reader(readers: &Readers, command: &ReaderCommand, want: Want) -> Delivery {
+    let warn = |uri: &Uri, error: &ReaderError| tracing::warn!(%uri, "a reader failed: {error}");
+    match want {
+        Want::Module(Place::External { uri, project }) => {
+            let text = readers
+                .read(command, &uri.scheme, &uri.to_string())
+                .inspect_err(|error| warn(&uri, error));
+            Delivery::Module(Place::External { uri, project }, text.ok())
+        }
+        Want::Listing(Place::External { uri, project }) => {
+            let elements = readers
+                .list(command, &uri.scheme, &uri.to_string())
+                .inspect_err(|error| warn(&uri, error));
+            let directory = Place::External { uri, project };
+            Delivery::Listing(directory, elements.unwrap_or_default())
+        }
+        Want::Reader(reader) => {
+            let spec = readers.spec(command, reader.kind, &reader.scheme);
+            Delivery::Reader(reader, spec.map_err(|error| error.to_string()))
+        }
+        want => fetch_from_web(want),
     }
 }
 

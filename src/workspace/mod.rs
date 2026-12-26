@@ -9,13 +9,16 @@ mod discover;
 mod file;
 mod glob;
 mod locate;
+mod modulepath;
 mod package;
 mod place;
 mod project;
+mod reader;
 mod settings;
 mod stdlib;
 mod uri;
 mod version;
+mod wanted;
 
 use std::{
     cell::{Cell, RefCell},
@@ -40,10 +43,13 @@ pub use place::Place;
 pub use project::{
     Dependency, PROJECT_FILE, Project, ProjectMetadata, ReaderCommand, ResolvedDependency,
 };
+pub use reader::{Element, Reader, ReaderKind, Spec};
 pub use settings::Settings;
 use uri::normalize_path;
 pub use uri::{Uri, split_scheme};
 pub use version::Version;
+use wanted::Progress;
+pub use wanted::{Delivery, Want};
 
 /// Fewer files than this are not worth a thread.
 const MIN_SHARE: usize = 16;
@@ -63,19 +69,15 @@ pub struct Workspace {
     projects: FxHashMap<PathBuf, Project>,
     /// The directories that downloaded packages are in.
     caches: Vec<PathBuf>,
-    wanted: RefCell<FxHashMap<Place, Wanted>>,
-    /// Whether something needed a module that is on its way.
+    wanted: RefCell<FxHashMap<Want, Progress>>,
+    /// Whether something was needed that is on its way.
     is_missing_one: Cell<bool>,
+    /// What is in the directories of external readers.
+    listings: FxHashMap<Place, Vec<Place>>,
+    /// What external readers can do, or what is wrong with them.
+    specs: FxHashMap<Reader, Result<Spec, String>>,
     /// The roots that `modulepath:` URIs are looked up in, by project.
     modulepaths: RefCell<FxHashMap<Option<PathBuf>, Rc<[Place]>>>,
-}
-
-/// How far getting a module from elsewhere is.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Wanted {
-    New,
-    Requested,
-    Failed,
 }
 
 /// What a file is made from.
@@ -125,6 +127,8 @@ impl Workspace {
             caches,
             wanted: RefCell::default(),
             is_missing_one: Cell::new(false),
+            listings: FxHashMap::default(),
+            specs: FxHashMap::default(),
             modulepaths: RefCell::default(),
         }
     }
@@ -170,12 +174,8 @@ impl Workspace {
             Place::Stdlib(name) => stdlib::text(name).map(str::to_owned),
             Place::Disk(path) => return Source::read(path),
             Place::Archive { archive, entry } => self.archive(archive)?.read(entry),
-            Place::Https(_) => {
-                let mut wanted = self.wanted.borrow_mut();
-                let wanted = wanted.entry(place.clone()).or_insert(Wanted::New);
-                if *wanted != Wanted::Failed {
-                    self.is_missing_one.set(true);
-                }
+            Place::Https(_) | Place::External { .. } => {
+                self.want(Want::Module(place.clone()));
                 None
             }
             Place::Unknown(_) => None,
@@ -330,53 +330,6 @@ impl Workspace {
         self.modulepaths.get_mut().clear();
     }
 
-    // What has to be got from elsewhere.
-
-    /// Takes what is wanted and was not asked for yet.
-    pub fn take_wanted(&self) -> Vec<Place> {
-        let mut taken = Vec::new();
-        for (place, wanted) in self.wanted.borrow_mut().iter_mut() {
-            if *wanted == Wanted::New {
-                *wanted = Wanted::Requested;
-                taken.push(place.clone());
-            }
-        }
-        taken
-    }
-
-    /// Whether anything since the last time went without a module that is on its way.
-    pub fn take_missing(&self) -> bool {
-        self.is_missing_one.take()
-    }
-
-    /// Brings what was wanted, or the news that it cannot be had.
-    pub fn deliver(&mut self, place: Place, text: Option<String>) {
-        match text {
-            Some(text) => {
-                self.wanted.get_mut().remove(&place);
-                self.add(place, Source::parse(text), None);
-            }
-            None => {
-                self.wanted.get_mut().insert(place, Wanted::Failed);
-            }
-        }
-    }
-
-    /// Whether a module is on its way.
-    pub fn is_pending(&self, place: &Place) -> bool {
-        matches!(
-            self.wanted.borrow().get(place),
-            Some(Wanted::New | Wanted::Requested)
-        )
-    }
-
-    /// Lets what could not be had be asked for again.
-    pub fn retry_failed(&mut self) {
-        self.wanted
-            .get_mut()
-            .retain(|_, wanted| *wanted != Wanted::Failed);
-    }
-
     // Directories.
 
     pub fn exists(&self, place: &Place) -> bool {
@@ -386,7 +339,7 @@ impl Workspace {
                 .archive(archive)
                 .is_some_and(|archive| archive.has_file(entry) || archive.has_directory(entry)),
             // There is no telling without asking.
-            Place::Https(_) => true,
+            Place::Https(_) | Place::External { .. } => true,
             Place::Stdlib(_) | Place::Unknown(_) => self.module(place).is_some(),
         }
     }
@@ -397,6 +350,7 @@ impl Workspace {
             Place::Archive { archive, entry } => self
                 .archive(archive)
                 .is_some_and(|archive| archive.has_directory(entry)),
+            Place::External { uri, .. } => uri.path.ends_with('/'),
             Place::Stdlib(_) | Place::Https(_) | Place::Unknown(_) => false,
         }
     }
@@ -439,6 +393,13 @@ impl Workspace {
                 };
                 entries.into_iter().map(place).collect()
             }
+            Place::External { .. } => {
+                let children = self.listings.get(directory);
+                if children.is_none() {
+                    self.want(Want::Listing(directory.clone()));
+                }
+                children.cloned().unwrap_or_default()
+            }
             Place::Stdlib(_) | Place::Https(_) | Place::Unknown(_) => Vec::new(),
         }
     }
@@ -472,79 +433,5 @@ impl Workspace {
                 .insert(path.to_owned(), Box::new(Archive::open(path))),
         };
         archive.as_ref()
-    }
-
-    // The module path.
-
-    fn modulepath_of(&self, place: &Place) -> Rc<[Place]> {
-        self.modulepath(self.project_of(place))
-    }
-
-    /// The roots that `modulepath:` URIs are looked up in, in order.
-    pub fn modulepath(&self, project: Option<&Project>) -> Rc<[Place]> {
-        let key = project.map(|project| project.directory.clone());
-        if let Some(roots) = self.modulepaths.borrow().get(&key) {
-            return roots.clone();
-        }
-        let own = project.and_then(|project| {
-            let settings = project.metadata.evaluator_settings.as_ref()?;
-            let paths = settings.module_path.as_ref()?.iter();
-            Some(
-                paths
-                    .map(|path| project.directory.join(path))
-                    .collect::<Vec<_>>(),
-            )
-        });
-        let paths = own
-            .into_iter()
-            .flatten()
-            .chain(self.settings.modulepath.iter().cloned());
-        let roots: Rc<[Place]> = paths
-            .map(|path| {
-                if path.is_file() && self.archive(&path).is_some() {
-                    Place::Archive {
-                        archive: path.into(),
-                        entry: String::new(),
-                    }
-                } else {
-                    Place::disk(&path)
-                }
-            })
-            .collect();
-        self.modulepaths.borrow_mut().insert(key, roots.clone());
-        roots
-    }
-
-    /// The path of something from the root of the module path that it is in.
-    pub(super) fn path_on_modulepath(&self, place: &Place) -> Option<String> {
-        let roots = match place {
-            Place::Disk(_) | Place::Archive { .. } => self.modulepath_of(place),
-            _ => return None,
-        };
-        roots.iter().find_map(|root| match (root, place) {
-            _ if root == place => Some(String::new()),
-            (Place::Disk(root), Place::Disk(path)) => {
-                Some(path.strip_prefix(root).ok()?.to_str()?.replace('\\', "/"))
-            }
-            (Place::Archive { archive: root, .. }, Place::Archive { archive, entry }) => {
-                (root == archive).then(|| entry.clone())
-            }
-            _ => None,
-        })
-    }
-
-    pub fn is_on_modulepath(&self, place: &Place) -> bool {
-        self.path_on_modulepath(place).is_some()
-    }
-
-    pub fn resolve_on_modulepath(&self, path: &str, project: Option<&Project>) -> Option<Place> {
-        // No number of `..` leads out of the module path.
-        let path = normalize_path(&format!("/{}", path.trim_start_matches('/')));
-        let path = path.trim_start_matches('/');
-        let roots = self.modulepath(project);
-        roots
-            .iter()
-            .filter_map(|root| root.join(path))
-            .find(|place| self.exists(place))
     }
 }

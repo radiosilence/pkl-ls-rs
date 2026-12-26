@@ -34,6 +34,20 @@ impl Workspace {
         }
         search.matches
     }
+
+    /// Finds what a pattern matches among names without any hierarchy.
+    pub(super) fn glob_names(&self, everything: &Place, pattern: &str) -> Matches {
+        let regex = to_regex(pattern);
+        let is_match = |place: &Place| match (&regex, place) {
+            (Some(regex), Place::External { uri, .. }) => regex.is_match(&uri.decoded_path()),
+            _ => false,
+        };
+        let mut places = self.children(everything);
+        places.retain(is_match);
+        let exceeded = places.len() > MAX_MATCHES;
+        places.truncate(MAX_MATCHES);
+        Matches { places, exceeded }
+    }
 }
 
 struct Search<'w> {
@@ -49,11 +63,11 @@ impl Search<'_> {
         };
         let found = match *part {
             "." => vec![directory.clone()],
-            part if !part.contains(['[', '{', '\\', '*', '?']) => self
-                .workspace
-                .resolve(directory, part)
-                .into_iter()
-                .collect(),
+            part if !part.contains(['[', '{', '\\', '*', '?']) => {
+                let slash = if rest.is_empty() { "" } else { "/" };
+                let found = self.workspace.resolve(directory, &format!("{part}{slash}"));
+                found.into_iter().collect()
+            }
             part => self.matching(directory, part),
         };
         for place in found {

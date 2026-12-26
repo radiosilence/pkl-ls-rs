@@ -59,6 +59,18 @@ fn a_request_can_be_cancelled_before_it_is_answered() {
 }
 
 #[test]
+fn an_editor_that_keeps_the_settings_to_itself_is_answered_anyway() {
+    let setup = Setup {
+        settings: Value::Null,
+        ..Setup::default()
+    };
+    let mut client = setup.start();
+    let uri = client.open("main.pkl", "foo: Int = 1");
+    let hover = client.at("textDocument/hover", &uri, 0, 0);
+    assert!(hover.to_string().contains("foo: Int"), "{hover}");
+}
+
+#[test]
 fn it_says_what_it_can_do() {
     let client = Setup::default().start();
     let capabilities = &client.capabilities;

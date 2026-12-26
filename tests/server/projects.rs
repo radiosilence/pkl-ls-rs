@@ -146,28 +146,71 @@ fn what_was_synced_is_known_the_next_time() {
         "workspace/executeCommand",
         json!({ "command": "pkl.syncProjects" }),
     );
-    let state = fs::read_to_string(client.path(".pkl-lsp/projects.json")).unwrap();
-    let state: Value = serde_json::from_str(&state).unwrap();
-    let project = &state["pklProjects"][0];
-    assert_eq!(state["schemaVersion"], 1);
-    assert_eq!(project["projectFile"], "PklProject");
-    assert_eq!(project["evaluatorSettings"]["modulePath"], json!(["lib"]));
-    let resolved = &project["resolvedDependencies"]["package://example.com/birds@1"];
-    assert_eq!(resolved["type"], "remote");
-    assert_eq!(
-        fs::read_to_string(client.path(".pkl-lsp/.gitignore")).unwrap(),
-        "*\n"
-    );
-
-    let mut again = setup();
-    again.write(".pkl-lsp/projects.json", &state.to_string());
-    let cache = again.folder.path().join("cache/pkl");
-    package(&cache.join("package-2/example.com/birds@1.2.0"));
-    again.settings = json!({});
-    let mut client = again.start();
+    let mut client = client.restart();
     let main = client.open("main.pkl", MAIN);
     assert!(target(&mut client, &main, 0, 12).ends_with("/Bird.pkl"));
     assert!(!client.has_received("window/showMessageRequest"));
+}
+
+/// The state of projects names programs to run, so it only counts if the server wrote it.
+#[test]
+fn a_folder_cannot_bring_the_state_of_its_projects() {
+    let mut client = setup().start();
+    client.request("pkl/syncProjects", Value::Null);
+    let state = client.folder.path().join("cache/pkl-ls-rs/projects");
+    let state = fs::read_dir(state).unwrap().next().unwrap().unwrap();
+    let state = fs::read_to_string(state.path()).unwrap();
+    assert!(state.contains("birds"), "{state}");
+
+    let setup = setup();
+    for name in [".pkl-lsp/projects.json", ".pkl-ls-rs/projects.json"] {
+        setup.write(name, &state);
+    }
+    let mut client = setup.start();
+    client.open("main.pkl", MAIN);
+    let offer = client.expect("window/showMessageRequest");
+    assert_eq!(offer["params"]["message"], "Project is out of sync.");
+}
+
+/// Whether a reader works is known by starting it.
+#[test]
+fn a_reader_that_does_not_work_is_a_problem_of_its_project() {
+    let setup = setup();
+    let metadata = setup.folder.path().join("metadata.json");
+    let mut value: Value = serde_json::from_str(&fs::read_to_string(&metadata).unwrap()).unwrap();
+    let reader = json!({ "executable": "bin/reader", "arguments": null });
+    value["evaluatorSettings"] = json!({
+        "externalModuleReaders": { "gone": reader, "quiet": reader },
+        "externalResourceReaders": { "lost": reader },
+    });
+    fs::write(&metadata, value.to_string()).unwrap();
+    let mut client = setup.start();
+    client.request("pkl/syncProjects", Value::Null);
+    let text = r#"
+amends "pkl:Project"
+
+evaluatorSettings {
+  externalModuleReaders {
+    ["gone"] { executable = "bin/reader" }
+    // noinspection ExternalReaderError
+    ["quiet"] { executable = "bin/reader" }
+  }
+  externalResourceReaders {
+    ["lost"] { executable = "bin/reader" }
+  }
+}
+"#;
+    let project = client.open("PklProject", text);
+    let problems = loop {
+        let problems = client.problems(&project);
+        if !problems.is_empty() {
+            break problems;
+        }
+    };
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    for problem in problems {
+        assert!(problem.starts_with("The executable can't be started: "));
+    }
 }
 
 #[test]

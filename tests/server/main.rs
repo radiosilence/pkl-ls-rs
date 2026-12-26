@@ -6,3 +6,5 @@ mod elsewhere;
 mod lifecycle;
 #[cfg(unix)]
 mod projects;
+#[cfg(unix)]
+mod readers;

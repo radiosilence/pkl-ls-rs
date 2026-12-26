@@ -4,15 +4,13 @@ use std::path::{Path, PathBuf};
 
 use lsp_server::RequestId;
 use lsp_types::{
-    Command, MessageType, NumberOrString, ProgressParams, ProgressParamsValue, WorkDoneProgress,
+    MessageType, NumberOrString, ProgressParams, ProgressParamsValue, WorkDoneProgress,
     WorkDoneProgressBegin, WorkDoneProgressCreateParams, WorkDoneProgressEnd,
-    notification::{Notification, Progress},
-    request::WorkDoneProgressCreate,
+    notification::Progress, request::WorkDoneProgressCreate,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde::Serialize;
 
-use super::{Server, outbox::Question};
+use super::{Server, configuration::CLI_PATH, outbox::Question};
 use crate::{
     sync::{Cli, CliError, Synced},
     workspace::{PROJECT_FILE, PackageUri, Place, Project},
@@ -49,22 +47,6 @@ impl Sync {
     }
 }
 
-/// `pkl/actionableNotification`, a message with buttons that run commands in the editor.
-enum ActionableNotification {}
-
-#[derive(serde::Deserialize, Serialize)]
-struct ActionableParams {
-    #[serde(rename = "type")]
-    typ: MessageType,
-    message: String,
-    commands: Vec<Command>,
-}
-
-impl Notification for ActionableNotification {
-    type Params = ActionableParams;
-    const METHOD: &'static str = "pkl/actionableNotification";
-}
-
 impl Server {
     /// Offers to sync the projects of the open documents that never were, once for each.
     pub(super) fn offer_sync(&mut self) {
@@ -99,20 +81,14 @@ impl Server {
         if std::mem::replace(&mut self.sync.is_cli_missing, true) {
             return;
         }
-        if self.abilities.opens_settings {
-            let params = ActionableParams {
-                typ: MessageType::INFO,
-                message: "Pkl CLI is not configured and not found in PATH.".into(),
-                commands: vec![Command {
-                    title: "Configure CLI path".into(),
-                    command: "pkl.configure".into(),
-                    arguments: Some(vec!["pkl.cli.path".into()]),
-                }],
-            };
-            self.outbox.notify::<ActionableNotification>(params);
-        } else {
-            self.outbox.show(MessageType::INFO, NO_CLI);
-        }
+        let message = "Pkl CLI is not configured and not found in PATH.";
+        self.offer_setting(
+            MessageType::INFO,
+            message,
+            NO_CLI,
+            "Configure CLI path",
+            CLI_PATH,
+        );
     }
 
     fn is_in_folders(&self, path: &Path) -> bool {
@@ -188,6 +164,7 @@ impl Server {
         }
         self.sync.remember(&synced.projects);
         self.workspace.set_projects(synced.projects);
+        self.forget_readers();
         if synced.errors.is_empty() {
             self.outbox
                 .show(MessageType::INFO, "Project sync successful");

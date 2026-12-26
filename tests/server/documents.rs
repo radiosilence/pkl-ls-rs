@@ -172,8 +172,6 @@ fn the_grammar_that_is_formatted_to_is_a_setting() {
         };
         let mut client = setup.start();
         let uri = client.open("main.pkl", &text);
-        // The settings were taken by the time that problems, or none, are known.
-        client.problems(&uri);
         let options = json!({ "tabSize": 2, "insertSpaces": true });
         let params = json!({ "textDocument": { "uri": uri }, "options": options });
         client

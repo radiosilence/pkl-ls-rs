@@ -91,7 +91,44 @@ impl<'a> Items<'_, 'a> {
                     self.add_paths(&uri, std::slice::from_ref(root), path, true);
                 }
             }
-            _ => {}
+            _ => self.add_external(&uri, scheme, rest),
+        }
+    }
+
+    /// Adds what an external reader has.
+    fn add_external(&mut self, uri: &Uri<'_>, scheme: &str, rest: &str) {
+        let analysis = &self.request.analysis;
+        let workspace = analysis.workspace;
+        let reader = workspace.reader_from(scheme, self.request.file, analysis.project);
+        let Some((reader, Some(Ok(spec)))) = reader.map(|it| {
+            let spec = workspace.spec(&it);
+            (it, spec)
+        }) else {
+            return;
+        };
+        if spec.has_hierarchical_uris {
+            let (authority, path) = match rest.strip_prefix("//") {
+                Some(rest) => rest.split_once('/').unwrap_or_default(),
+                None => ("", rest),
+            };
+            if let Some(path) = path
+                .strip_prefix('/')
+                .or(rest.strip_prefix("//").map(|_| path))
+            {
+                self.add_paths(uri, &[reader.root(authority)], path, true);
+            }
+            return;
+        }
+        for place in workspace.children(&reader.everything()) {
+            let item = CompletionItem {
+                label: place.uri(),
+                kind: Some(CompletionItemKind::MODULE),
+                data: Origin::of_module(&place).to_value(),
+                ..CompletionItem::default()
+            };
+            let text = item.label.clone();
+            let item = self.replacing(item, uri.range.start..uri.end, text);
+            self.push(Rank::Near, item);
         }
     }
 
@@ -116,14 +153,23 @@ impl<'a> Items<'_, 'a> {
         let workspace = analysis.workspace;
         let file = self.request.file;
         if !uri.typed.contains('/') {
-            for (scheme, is_globbable) in SCHEMES {
-                if *is_globbable || !uri.is_glob {
+            let schemes = SCHEMES
+                .iter()
+                .map(|(scheme, is)| ((*scheme).to_owned(), *is));
+            let readers = workspace.readers_from(file, analysis.project);
+            let external = readers.iter().filter_map(|reader| {
+                let spec = workspace.spec(reader)?.as_ref().ok()?;
+                let slash = if spec.has_hierarchical_uris { "/" } else { "" };
+                Some((format!("{}:{slash}", reader.scheme), spec.is_globbable))
+            });
+            for (scheme, is_globbable) in schemes.chain(external) {
+                if is_globbable || !uri.is_glob {
                     let item = CompletionItem {
-                        label: (*scheme).into(),
+                        label: scheme.clone(),
                         kind: Some(CompletionItemKind::KEYWORD),
                         ..CompletionItem::default()
                     };
-                    let item = self.replacing(item, uri.range.clone(), (*scheme).into());
+                    let item = self.replacing(item, uri.range.clone(), scheme);
                     self.push(Rank::Keyword, item);
                 }
             }
@@ -172,11 +218,12 @@ impl<'a> Items<'_, 'a> {
     fn add_paths(&mut self, uri: &Uri<'_>, from: &[Place], path: &str, is_encoded: bool) {
         let workspace = self.request.analysis.workspace;
         let (directory, typed) = path.rsplit_once('/').unwrap_or((".", path));
+        let directory = format!("{directory}/");
         let rest = &self.request.file.text()[uri.range.end..uri.end];
         let end = uri.range.end + rest.find('/').unwrap_or(rest.len());
         let is_followed = rest.contains('/');
         for root in from {
-            let Some(directory) = workspace.resolve(root, directory) else {
+            let Some(directory) = workspace.resolve(root, &directory) else {
                 continue;
             };
             for child in workspace.children(&directory) {

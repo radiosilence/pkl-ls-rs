@@ -7,13 +7,16 @@ use std::{
 
 use percent_encoding::{AsciiSet, CONTROLS, NON_ALPHANUMERIC, utf8_percent_encode};
 
-use super::uri::{Uri, decode, normalize_path};
+use super::{
+    PROJECT_FILE,
+    uri::{Uri, decode, normalize_path},
+};
 
 /// The scheme of the URIs that name, to an editor, what is not a file on disk.
 pub const LSP_SCHEME: &str = "pkl-lsp";
 
 /// What a path has to have escaped in a `file:` URI.
-const PATH: &AsciiSet = &CONTROLS
+pub(super) const PATH: &AsciiSet = &CONTROLS
     .add(b' ')
     .add(b'"')
     .add(b'#')
@@ -44,6 +47,12 @@ pub enum Place {
     /// An absolute path without dot segments.
     Disk(PathBuf),
     Https(Uri),
+    /// What an external reader has. The path of a directory ends with a slash.
+    External {
+        uri: Uri,
+        /// The directory of the project that declares the reader, or `None` if the settings do.
+        project: Option<Arc<Path>>,
+    },
     /// A path in a zip archive, which begins without a slash and is empty for the root.
     Archive {
         archive: Arc<Path>,
@@ -77,8 +86,19 @@ impl Place {
     fn from_known_uri(text: &str) -> Option<Self> {
         if let Some(rest) = text.strip_prefix("pkl-lsp://") {
             let (origin, path) = rest.split_once('/')?;
+            let (path, query) = path.split_once('?').unwrap_or((path, ""));
             let path = decode(path);
             return match origin {
+                "external_reader" => Some(Self::External {
+                    uri: Uri::parse(path.strip_suffix(".pkl")?)?,
+                    project: match query.strip_prefix("project=") {
+                        Some(project) => match Self::from_known_uri(&decode(project))? {
+                            Self::Disk(file) => Some(file.parent()?.into()),
+                            _ => return None,
+                        },
+                        None => None,
+                    },
+                }),
                 "stdlib" => Some(Self::Stdlib(path.strip_suffix(".pkl")?.into())),
                 "https" | "jar" => Self::from_known_uri(&path),
                 _ => None,
@@ -117,7 +137,7 @@ impl Place {
         match self {
             Self::Stdlib(name) => format!("pkl:{name}"),
             Self::Disk(path) => file_uri(path),
-            Self::Https(uri) => uri.to_string(),
+            Self::Https(uri) | Self::External { uri, .. } => uri.to_string(),
             Self::Archive { archive, entry } => {
                 format!(
                     "jar:{}!/{}",
@@ -136,6 +156,17 @@ impl Place {
             Self::Disk(_) | Self::Unknown(_) => return self.uri(),
             Self::Https(_) => "https",
             Self::Archive { .. } => "jar",
+            Self::External { uri, project } => {
+                // An editor tells by its name that this is a module, whatever the reader calls it.
+                let uri = uri.to_string();
+                let uri = utf8_percent_encode(&uri, NESTED);
+                let query = project.as_ref().map(|project| {
+                    let file = file_uri(&project.join(PROJECT_FILE));
+                    format!("?project={}", utf8_percent_encode(&file, NESTED))
+                });
+                let query = query.unwrap_or_default();
+                return format!("{LSP_SCHEME}://external_reader/{uri}.pkl{query}");
+            }
         };
         let uri = self.uri();
         format!(
@@ -152,7 +183,7 @@ impl Place {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default(),
-            Self::Https(uri) => last_segment(&uri.path),
+            Self::Https(uri) | Self::External { uri, .. } => last_segment(&uri.path),
             Self::Archive { entry, .. } => last_segment(entry),
             Self::Unknown(uri) => last_segment(uri),
         }
@@ -162,11 +193,11 @@ impl Place {
     pub fn parent(&self) -> Option<Self> {
         match self {
             Self::Disk(path) => path.parent().map(|parent| Self::Disk(parent.to_owned())),
-            Self::Https(uri) => Some(Self::Https(uri.join(if uri.path.ends_with('/') {
-                ".."
-            } else {
-                "."
-            }))),
+            Self::Https(uri) => uri.parent().map(Self::Https),
+            Self::External { uri, project } => uri.parent().map(|uri| Self::External {
+                uri,
+                project: project.clone(),
+            }),
             Self::Archive { entry, .. } if entry.is_empty() => None,
             Self::Archive { archive, entry } => {
                 let parent = entry.rfind('/').map_or("", |end| &entry[..end]);
@@ -184,6 +215,10 @@ impl Place {
         match self {
             Self::Disk(directory) => Some(Self::disk(&directory.join(path))),
             Self::Https(uri) => Some(Self::Https(uri.join(path))),
+            Self::External { uri, project } => (!uri.is_opaque()).then(|| Self::External {
+                uri: uri.join(path),
+                project: project.clone(),
+            }),
             Self::Archive { archive, entry } => {
                 let path = if path.starts_with('/') {
                     path.to_owned()
@@ -221,18 +256,27 @@ impl Place {
                     archive: to_archive,
                     entry: to,
                 },
-            ) if from_archive == to_archive => {
-                let parts = |path: &str| -> Vec<String> {
-                    path.split('/')
-                        .filter(|part| !part.is_empty())
-                        .map(str::to_owned)
-                        .collect()
-                };
-                relative(&parts(from), &parts(to))
+            ) if from_archive == to_archive => relative(&segments(from), &segments(to)),
+            (
+                Self::External {
+                    uri: from,
+                    project: from_project,
+                },
+                Self::External { uri: to, project },
+            ) if from_project == project
+                && (&from.scheme, &from.authority) == (&to.scheme, &to.authority)
+                && !from.is_opaque() =>
+            {
+                relative(&segments(&from.path), &segments(&to.path))
             }
             _ => None,
         }
     }
+}
+
+fn segments(path: &str) -> Vec<String> {
+    let segments = path.split('/').filter(|segment| !segment.is_empty());
+    segments.map(str::to_owned).collect()
 }
 
 /// The way from one path to another, taken apart.
@@ -263,6 +307,13 @@ fn last_segment(path: &str) -> &str {
 mod tests {
     use super::*;
 
+    fn external(uri: &str, project: Option<&str>) -> Place {
+        Place::External {
+            uri: Uri::parse(uri).unwrap(),
+            project: project.map(|project| Path::new(project).into()),
+        }
+    }
+
     #[test]
     fn an_editor_can_name_every_place_it_is_given() {
         let archive = |entry: &str| Place::Archive {
@@ -284,6 +335,14 @@ mod tests {
                 "pkl-lsp://jar/jar%3Afile%3A%2F%2F%2Fcache%2Fa%2520b.zip%21%2Ffoo%2Fbar.pkl",
             ),
             (
+                external("fixture:/a%20b/c.pkl", None),
+                "pkl-lsp://external_reader/fixture%3A%2Fa%2520b%2Fc.pkl.pkl",
+            ),
+            (
+                external("lib:foo", Some("/p q")),
+                "pkl-lsp://external_reader/lib%3Afoo.pkl?project=file%3A%2F%2F%2Fp%2520q%2FPklProject",
+            ),
+            (
                 Place::Unknown("untitled:Untitled-1".into()),
                 "untitled:Untitled-1",
             ),
@@ -291,6 +350,24 @@ mod tests {
             assert_eq!(place.lsp_uri(), uri);
             assert_eq!(Place::from_uri(uri), place);
         }
+    }
+
+    #[test]
+    fn paths_are_followed_in_what_a_reader_has() {
+        let file = external("fixture:/animals/wild/fox.pkl", None);
+        let wild = file.parent().unwrap();
+        assert_eq!(wild, external("fixture:/animals/wild/", None));
+        assert_eq!(wild.join("fox.pkl").as_ref(), Some(&file));
+        let above: Vec<_> = std::iter::successors(wild.parent(), Place::parent).collect();
+        let expected = ["fixture:/animals/", "fixture:/"].map(|uri| external(uri, None));
+        assert_eq!(above, expected);
+        let dog = external("fixture:/animals/dog.pkl", None);
+        assert_eq!(wild.path_to(&dog).as_deref(), Some("../dog.pkl"));
+        assert_eq!(
+            wild.path_to(&external("other:/animals/dog.pkl", None)),
+            None
+        );
+        assert_eq!(external("lib:foo", None).parent(), None);
     }
 
     #[test]

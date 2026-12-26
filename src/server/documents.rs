@@ -100,6 +100,7 @@ impl Server {
         }
         self.open.insert(place.clone(), uri);
         self.workspace.set_text(place.clone(), text, version);
+        self.workspace.retry_failed();
         self.changed(&place);
         self.offer_sync();
     }
