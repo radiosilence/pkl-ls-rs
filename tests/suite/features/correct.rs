@@ -39,7 +39,7 @@ class Step {
 }
 steps: List<Step>
 isLocal = (it: String) -> it.startsWith("./")
-local = steps.mapNonNull((it) -> it.uses).filter(isLocal)
+files = steps.mapNonNull((it) -> it.uses).filter(isLocal)
 first: String = steps.mapNonNull((it) -> it.uses).first
 "#,
     );

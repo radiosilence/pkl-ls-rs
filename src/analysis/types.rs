@@ -109,6 +109,11 @@ impl<'a> Type<'a> {
         matches!(self.kind, TypeKind::Unknown)
     }
 
+    /// Whether nothing is known about this or some type argument of it.
+    pub(super) fn has_unknown(&self) -> bool {
+        self.is_unknown() || self.arguments().iter().any(Self::has_unknown)
+    }
+
     pub fn is_nothing(&self) -> bool {
         matches!(self.kind, TypeKind::Nothing)
     }

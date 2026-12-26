@@ -115,10 +115,18 @@ impl<'a> Analysis<'a> {
     pub fn union(&self, a: Type<'a>, b: Type<'a>) -> Type<'a> {
         if a.constraint.is_none() || b.constraint.is_none() {
             let is_string = |ty: &Type<'a>| self.unaliased(ty).is(self.base.string);
-            if self.is_subtype_with(&a, &b, true) && !is_string(&b) {
+            let (is_in_b, is_in_a) = (
+                self.is_subtype_with(&a, &b, true),
+                self.is_subtype_with(&b, &a, true),
+            );
+            // `Map|Map<String, Int>` can have any key.
+            if is_in_b && is_in_a && a.has_unknown() {
+                return a;
+            }
+            if is_in_b && !is_string(&b) {
                 return b;
             }
-            if self.is_subtype_with(&b, &a, true) && !is_string(&a) {
+            if is_in_a && !is_string(&a) {
                 return a;
             }
         }
