@@ -9,7 +9,7 @@ use super::Request;
 use crate::{
     diagnostics::{self, Change, Severity, noinspection, suppressible},
     edit::Edit,
-    syntax::Node,
+    syntax::{Kind, Node},
 };
 
 /// The command that downloads the package it is given.
@@ -102,13 +102,15 @@ impl<'a> Request<'a> {
             let Some(kind) = suppressible(node) else {
                 continue;
             };
+            let Some(edit) = suppression(node, group.name()) else {
+                continue;
+            };
             let name = node.identifier().map(|name| format!(" '{}'", name.text()));
             let mut action = action(format!(
                 "Suppress '{}' for {kind}{}",
                 group.name(),
                 name.unwrap_or_default()
             ));
-            let edit = suppression(node, group.name());
             action.edit = Some(self.workspace_edit([(self.file, edit)]));
             actions.push(action);
         }
@@ -116,16 +118,27 @@ impl<'a> Request<'a> {
     }
 }
 
-/// Adds the name of a problem to the comment before a node, or such a comment.
-fn suppression(node: Node<'_>, group: &str) -> Edit {
+/// Adds the name of a problem to the comment before a node, or such a comment if the line can have
+/// one before it.
+fn suppression(node: Node<'_>, group: &str) -> Option<Edit> {
     if let Some((comment, _)) = noinspection(node) {
-        return Edit::insert(comment.end(), format!(",{group}"));
+        return Some(Edit::insert(comment.end(), format!(",{group}")));
     }
     let text = node.tree().text();
     let line = text[..node.start()].rfind('\n').map_or(0, |line| line + 1);
+    // Before an interpolation, the line is text of the string.
+    let is_text = node.upward().any(|part| {
+        part.parent().is_some_and(|string| {
+            string.is(Kind::MultilineStringExpr) && string.start() < line && line <= part.start()
+        })
+    });
+    if is_text {
+        return None;
+    }
     let indent: String = text[line..]
         .chars()
         .take_while(|char| matches!(char, ' ' | '\t'))
         .collect();
-    Edit::insert(line, format!("{indent}// noinspection {group}\n"))
+    let comment = format!("{indent}// noinspection {group}\n");
+    Some(Edit::insert(line, comment))
 }

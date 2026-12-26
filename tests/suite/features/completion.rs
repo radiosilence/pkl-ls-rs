@@ -438,3 +438,52 @@ fn an_editor_without_snippets_gets_plain_code() {
     assert_eq!(item.insert_text.as_deref(), Some("if ()  else "));
     assert_eq!(item.insert_text_format, None);
 }
+
+#[test]
+fn a_function_in_an_object_is_local_once() {
+    let function = "function $1($2) = $3";
+    let text = "foo {\n  local fu<caret>\n}";
+    assert_eq!(code(text, "function"), function);
+    assert_offers(text, &[], &["local", "for", "when"]);
+    assert_eq!(
+        code("foo {\n  fu<caret>\n}", "function"),
+        format!("local {function}")
+    );
+}
+
+#[test]
+fn a_method_keeps_its_name_whatever_is_in_it() {
+    let text = "function $ref($a) = $a\nx = $r<caret>";
+    assert_eq!(code(text, "$ref(unknown)"), r"\$ref(${1:\$a})");
+    let mut editor = Editor::with(text);
+    editor.client.snippets = false;
+    let items = editor.completion();
+    let item = items.iter().find(|item| item.label == "$ref(unknown)");
+    assert_eq!(item.unwrap().insert_text.as_deref(), Some("$ref($a)"));
+}
+
+#[test]
+fn no_parameter_is_called_after_a_keyword() {
+    assert_eq!(
+        code(
+            "foo: (Class, Module) -> Int = <caret>",
+            "(param1, param2) -> …"
+        ),
+        "(${1:param1}, ${2:param2}) -> ${3:body}"
+    );
+}
+
+#[test]
+fn a_string_with_hashes_does_not_end_early() {
+    for (value, contents) in [
+        (r##"say \"#1"##, r##"say \#"#1"##),
+        (r#"\"\"x"#, r##"\#""x"##),
+        (r#"\""#, r##"\#""##),
+    ] {
+        let start = format!("typealias T = \"{value}\"\nx: T = ");
+        let editor = Editor::with(&format!("{start}#\"<caret>\"#"));
+        let items = editor.completion();
+        let text = accepted(&editor, &items[0].label);
+        assert_eq!(text, format!("{start}#\"{contents}\"#"));
+    }
+}

@@ -42,13 +42,14 @@ impl<'a> Request<'a> {
                     elements += 1;
                 }
                 Kind::ObjectEntry => {
-                    if let Some(key) = member.key() {
+                    if let Some(key) = member.key().filter(|key| !key.text().is_empty()) {
                         let children = self.symbols_in_value(member, depth + 1);
                         symbols.push(self.symbol(member, on_one_line(key), children));
                     }
                 }
                 kind if kind.is_property() || kind.is_method() || kind.is_type_def() => {
-                    if let Some(name) = member.name() {
+                    // What is not named yet has an empty name, for which editors refuse the outline.
+                    if let Some(name) = member.name().filter(|name| !name.is_empty()) {
                         let children = if kind.is_type_def() {
                             self.symbols_in(member, depth + 1)
                         } else {
@@ -142,7 +143,7 @@ pub fn workspace_symbols(
             let (name, container) = if definition == module {
                 (file.module_name(), None)
             } else {
-                let Some(name) = definition.name() else {
+                let Some(name) = definition.name().filter(|name| !name.is_empty()) else {
                     continue;
                 };
                 let owner = definition.owner().filter(|owner| owner.is(Kind::Class));

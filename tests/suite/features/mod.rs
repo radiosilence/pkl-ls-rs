@@ -2,11 +2,14 @@
 
 mod changes;
 mod completion;
+mod copies;
 mod correct;
 mod finding;
+mod fixes;
 mod hierarchy;
 mod problems;
 mod reading;
 mod references;
 mod rename;
 mod structure;
+mod uris;

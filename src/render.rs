@@ -22,13 +22,16 @@ pub fn identifier(name: &str) -> Cow<'_, str> {
 pub fn string_contents(value: &str, hashes: &str) -> String {
     let mut contents = String::with_capacity(value.len());
     let mut rest = value.chars().peekable();
+    // Two quotes after the opening one would begin a string of several lines.
+    let mut is_first = true;
     while let Some(char) = rest.next() {
+        let is_at_start = std::mem::take(&mut is_first);
         let escaped = match char {
             '\n' => "n",
             '\r' => "r",
             '\t' => "t",
             // With hashes, these only mean something before others.
-            '"' if hashes.is_empty() => "\"",
+            '"' if hashes.is_empty() || is_at_start || rest.peek() == Some(&'#') => "\"",
             '\\' if hashes.is_empty() || rest.peek() == Some(&'#') => "\\",
             char => {
                 contents.push(char);
@@ -40,6 +43,12 @@ pub fn string_contents(value: &str, hashes: &str) -> String {
         contents.push_str(escaped);
     }
     contents
+}
+
+/// The hashes that come before a string's quotes, and in its escapes.
+pub fn hashes(string: Node<'_>) -> &str {
+    let quote = string.child_of(Kind::Quote).map_or("", Node::text);
+    quote.trim_end_matches('"')
 }
 
 /// `name: Type`, or `_`.

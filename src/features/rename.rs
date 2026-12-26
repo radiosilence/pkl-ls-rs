@@ -20,6 +20,8 @@ pub enum RenameError {
     Nothing,
     #[error("`{0}` cannot be a name.")]
     Invalid(String),
+    #[error("No type declares `{0}`, so what reads it cannot all be found.")]
+    Undeclared(String),
     #[error("`{name}` is defined in `{module}`, which cannot be changed.")]
     ReadOnly { name: String, module: String },
     #[error("`{name}` already means something else in `{module}`, line {line}.")]
@@ -77,6 +79,10 @@ impl<'a> Request<'a> {
                 module: file.module_name().to_owned(),
             });
         }
+        // Such as what a `Dynamic` has, which can be read from anywhere.
+        if search.definition.is(Kind::ObjectProperty) && !search.definition.is_local() {
+            return Err(RenameError::Undeclared(search.name));
+        }
         Ok(search)
     }
 }
@@ -118,7 +124,13 @@ impl<'a> Renaming<'_, 'a> {
         };
         let captured = mentions
             .iter()
-            .filter(|mention| mention.token.is(Kind::Identifier))
+            // An import that does not say what it is called is named by its string.
+            .filter(|mention| {
+                matches!(
+                    mention.token.kind(),
+                    Kind::Identifier | Kind::StringConstant
+                )
+            })
             .map(|mention| mention.token)
             .find(|token| {
                 self.has_namesake(*token) || self.nearest(*token) == Some(Nearest::Other)
@@ -133,7 +145,10 @@ impl<'a> Renaming<'_, 'a> {
                 })
             })
         };
-        let Some(token) = captured.or_else(captures) else {
+        let Some(token) = captured
+            .or_else(|| self.namesake_below(files))
+            .or_else(captures)
+        else {
             return Ok(());
         };
         let file = self.request.analysis.file(token);
@@ -142,6 +157,25 @@ impl<'a> Renaming<'_, 'a> {
             module: file.module_name().to_owned(),
             line: file.lines.line_of(token.start()) + 1,
         })
+    }
+
+    /// Something of the new name in what extends the class or module that this is a member of.
+    fn namesake_below(&self, files: &[&'a File]) -> Option<Node<'a>> {
+        let definition = self.search.definition;
+        let kind = definition.kind();
+        let owner = definition
+            .owner()
+            .filter(|_| kind.is_module_member() && !definition.is_local())?;
+        self.request
+            .subclasses(owner, files, false)
+            .into_iter()
+            .flat_map(Node::members)
+            .find(|member| {
+                !member.is_local()
+                    && member.kind().is_method() == kind.is_method()
+                    && member.name() == Some(self.name)
+            })?
+            .identifier()
     }
 
     /// Whether what is defined here would have a sibling, or inherit something, of the new name.
