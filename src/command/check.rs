@@ -1,6 +1,7 @@
 //! `pkls check`: the problems of modules, as an editor shows them.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -16,9 +17,9 @@ use crate::{
     diagnostics::{self, Severity},
     fetch,
     readers::{self, Readers},
-    sync::{Cli, Synced, load, on_path, sync},
+    sync::{Cli, Synced, load_all, on_path, sync},
     syntax::{Encoding, LineIndex},
-    workspace::{Found, PROJECT_FILE, Place, Settings, Workspace, discover},
+    workspace::{Found, PROJECT_FILE, Place, Settings, Workspace, discover, repository_of},
 };
 
 #[derive(Args)]
@@ -56,26 +57,33 @@ impl Check {
     /// If a path does not exist, or projects cannot be synced.
     pub fn run(self) -> Result<bool> {
         let paths = absolute(&self.paths)?;
-        let modules = modules(&paths)?;
+        let places: Vec<_> = modules(&paths)?.into_iter().map(Place::Disk).collect();
         let folders = paths.iter().filter_map(|path| match path.is_dir() {
-            true => Some(path.clone()),
-            false => path.parent().map(Path::to_owned),
+            true => Some(path.as_path()),
+            false => path.parent(),
         });
-        let folders: Vec<_> = folders.collect();
+        // A repository may have a standard library of its own, wherever in it the modules are.
+        let folders = folders.flat_map(|folder| [Some(folder), repository_of(folder)]);
+        let folders: Vec<_> = folders.flatten().map(Path::to_owned).collect();
         let mut workspace = Workspace::default();
+        workspace.set_folders(folders.clone());
+        let current = std::env::current_dir().ok();
+        let untrusted: Vec<_> = folders.into_iter().chain(current).collect();
         workspace.set_settings(Settings {
             cli: on_path("pkl", &[]),
-            known_readers: readers::installed(&folders),
+            known_readers: readers::installed(&untrusted),
             ..Settings::default()
         });
-        // An editor may have synced a project along with whatever folder it has open.
-        let around = paths.iter().flat_map(|path| path.ancestors());
-        workspace.set_projects(around.flat_map(load));
+        let directories = places
+            .iter()
+            .filter_map(|it| workspace.project_directory(it));
+        let directories: BTreeSet<_> = directories.collect();
+        let directories: Vec<_> = directories.into_iter().collect();
+        workspace.set_projects(load_all(&directories));
         if self.sync {
             sync_projects(&mut workspace, &paths)?;
         }
-        let places: Vec<_> = modules.into_iter().map(Place::Disk).collect();
-        report_unsynced(&workspace, &places);
+        report_unsynced(&workspace, directories);
         let found = problems(&mut workspace, &places);
         self.report(&workspace, &found)
     }
@@ -84,10 +92,9 @@ impl Check {
         let mut text = String::new();
         let mut counts = [0; 3];
         for (path, problems) in found {
-            let Some(file) = workspace.known(&Place::Disk(path.to_path_buf())) else {
-                continue;
-            };
-            let lines = LineIndex::new(file.text());
+            // One that cannot be read has no text, which is its problem.
+            let file = workspace.known(&Place::Disk(path.to_path_buf()));
+            let lines = LineIndex::new(file.map_or("", |file| file.text()));
             for problem in problems {
                 counts[problem.severity as usize] += 1;
                 text.push_str(&if self.annotate {
@@ -207,19 +214,14 @@ fn sync_projects(workspace: &mut Workspace, paths: &[PathBuf]) -> Result<()> {
         let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
         bail!("the projects cannot be synced\n{}", errors.join("\n"));
     }
-    workspace.set_projects(projects);
+    let before: Vec<_> = workspace.projects().cloned().collect();
+    workspace.set_projects(before.into_iter().chain(projects));
     Ok(())
 }
 
 /// Says which projects Pkl was not asked about as they are now, since what they depend on is not
 /// found then.
-fn report_unsynced(workspace: &Workspace, places: &[Place]) {
-    let directories = places
-        .iter()
-        .filter_map(|it| workspace.project_directory(it));
-    let mut directories: Vec<_> = directories.collect();
-    directories.sort();
-    directories.dedup();
+fn report_unsynced(workspace: &Workspace, mut directories: Vec<PathBuf>) {
     directories.retain(|directory| {
         let text = fs::read_to_string(directory.join(PROJECT_FILE)).unwrap_or_default();
         let project = workspace.project(directory);
@@ -256,7 +258,13 @@ fn annotation(path: &Path, lines: &LineIndex, problem: &Problem) -> String {
             .replace('\r', "%0D")
             .replace('\n', "%0A")
     };
-    let file = encode(&shown(path)).replace(':', "%3A").replace(',', "%2C");
+    // They are read from the root of the repository, wherever the command runs.
+    let root = std::env::var_os("GITHUB_WORKSPACE").and_then(|it| fs::canonicalize(it).ok());
+    let real = path.canonicalize().ok();
+    let from_root = real.as_deref().zip(root.as_deref());
+    let from_root = from_root.and_then(|(path, root)| path.strip_prefix(root).ok());
+    let file = from_root.map_or_else(|| shown(path), |path| path.display().to_string());
+    let file = encode(&file).replace(':', "%3A").replace(',', "%2C");
     let position = lines.position(problem.start, Encoding::Utf32);
     let kind = match problem.severity {
         Severity::Hint => "notice",

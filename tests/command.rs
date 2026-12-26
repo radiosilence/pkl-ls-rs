@@ -24,9 +24,19 @@ fn folder(files: &[(&str, &str)]) -> TempDir {
 
 /// Runs the program in a folder, and returns its exit code, its output and its errors.
 fn run(folder: &TempDir, arguments: &[&str], input: &str) -> (i32, String, String) {
+    run_in(folder, "", arguments, input)
+}
+
+fn run_in(
+    folder: &TempDir,
+    directory: &str,
+    arguments: &[&str],
+    input: &str,
+) -> (i32, String, String) {
     let mut process = Command::new(env!("CARGO_BIN_EXE_pkls"))
         .args(arguments)
-        .current_dir(folder.path().join("here"))
+        .current_dir(folder.path().join("here").join(directory))
+        .env("GITHUB_WORKSPACE", folder.path().join("here"))
         .env("HOME", folder.path())
         .env("XDG_CACHE_HOME", folder.path().join("cache"))
         .env("PATH", folder.path().join("bin"))
@@ -89,6 +99,35 @@ fn an_annotation_is_one_line() {
 }
 
 #[test]
+fn an_annotation_names_its_file_from_the_root_of_the_repository() {
+    let folder = folder(&[("sub/a.pkl", WRONG)]);
+    let (_, output, _) = run_in(&folder, "sub", &["check", "--annotate"], "");
+    let expected = "::error file=sub/a.pkl,line=1,";
+    assert!(output.starts_with(expected), "{output}");
+}
+
+#[test]
+fn what_cannot_be_read_is_an_error() {
+    let folder = folder(&[("a.pkl", "")]);
+    fs::write(folder.path().join("here/a.pkl"), b"foo = \"\xff\"").unwrap();
+    let (code, output, _) = run(&folder, &["check"], "");
+    assert_eq!(
+        (code, output.as_str()),
+        (1, "a.pkl:1:1: error: It cannot be read.\n")
+    );
+}
+
+#[test]
+fn a_repository_can_have_its_own_standard_library() {
+    let base = include_str!("../stdlib/base.pkl");
+    let folder = folder(&[(".git/HEAD", ""), ("stdlib/base.pkl", base)]);
+    for path in [".", "stdlib", "stdlib/base.pkl"] {
+        let (_, output, _) = run(&folder, &["check", path], "");
+        assert!(!output.contains("Cannot extend external class"), "{path}");
+    }
+}
+
+#[test]
 fn a_project_that_is_not_synced_is_named() {
     let folder = folder(&[
         ("PklProject", "amends \"pkl:Project\"\n"),
@@ -144,4 +183,81 @@ fn standard_input_is_formatted_to_standard_output() {
     let (code, output, errors) = run(&folder, &["fmt", "-"], "foo = ");
     assert_eq!((code, output.as_str()), (1, ""));
     assert!(errors.starts_with("<stdin>:1:"), "{errors}");
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+
+    /// Describes projects as `pkl` does those without dependencies.
+    const PKL: &str = r#"#!/bin/sh
+PATH=/usr/bin:/bin
+case "$1" in
+  project)
+    shift 4
+    for directory in "$@"; do
+      echo '{"schemaVersion":1,"resolvedDependencies":{}}' > "$directory/PklProject.deps.json"
+    done ;;
+  eval)
+    shift 7
+    for file in "$@"; do
+      all="$all${all:+,}{\"file\":\"file://$file\",\"declaredDependencies\":{}}"
+    done
+    echo "$all" ;;
+esac
+"#;
+
+    fn add_program(folder: &TempDir, path: &str, script: &str) {
+        let path = folder.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_path_through_a_link_leads_where_the_system_says() {
+        let folder = folder(&[("a.pkl", "foo   =   1\n"), ("../other/deep/b.pkl", "")]);
+        let other = folder.path().join("other");
+        fs::write(other.join("a.pkl"), "bar   =   1\n").unwrap();
+        symlink(other.join("deep"), folder.path().join("here/link")).unwrap();
+        assert_eq!(run(&folder, &["fmt", "link/../a.pkl"], "").0, 0);
+        assert_eq!(read(&folder, "a.pkl"), "foo   =   1\n");
+        assert_eq!(read(&folder, "../other/a.pkl"), "bar = 1\n");
+    }
+
+    /// Projects are found synced from wherever that was done, and what was learnt last counts.
+    #[test]
+    fn a_project_is_synced_for_every_folder() {
+        const PROJECT: &str = "amends \"pkl:Project\"\n";
+        let folder = folder(&[("in/PklProject", PROJECT), ("in/a.pkl", "foo = 1\n")]);
+        add_program(&folder, "bin/pkl", PKL);
+        let is_synced = |directory: &str| {
+            let (code, _, errors) = run_in(&folder, directory, &["check"], "");
+            assert_eq!(code, 0, "{errors}");
+            !errors.contains("not synced")
+        };
+        assert!(!is_synced("in"));
+        for (synced, text) in [("in", "// 1\n"), ("", "// 2\n"), ("in", "// 3\n")] {
+            let file = folder.path().join("here/in/PklProject");
+            fs::write(file, format!("{PROJECT}{text}")).unwrap();
+            let (code, _, errors) = run_in(&folder, synced, &["check", "--sync"], "");
+            assert_eq!(code, 0, "{errors}");
+            assert!(is_synced("in") && is_synced(""), "{synced}: {text}");
+        }
+    }
+
+    #[test]
+    fn hk_is_not_run_from_the_repository() {
+        let folder = folder(&[(".git/HEAD", ""), ("src/a.pkl", "import \"hk:/x.pkl\"\n")]);
+        let runs = folder.path().join("runs");
+        let script = format!("#!/bin/sh\necho >> '{}'\n", runs.display());
+        add_program(&folder, "here/bin/hk", &script);
+        symlink("here/bin", folder.path().join("bin")).unwrap();
+        for path in [".", "src", "src/a.pkl"] {
+            run(&folder, &["check", path], "");
+            assert!(!runs.exists(), "{path}");
+        }
+    }
 }

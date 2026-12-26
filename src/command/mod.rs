@@ -5,7 +5,7 @@ mod fmt;
 
 use std::{
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Result, anyhow, bail};
@@ -16,7 +16,7 @@ pub use fmt::Fmt;
 use crate::{
     server::STACK,
     syntax::{Encoding, LineIndex},
-    workspace::{Found, discover, normal_path},
+    workspace::{Found, discover},
 };
 
 /// Runs a command with as much stack as the server has, as it looks at the same modules.
@@ -47,10 +47,14 @@ fn modules(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
 
 /// Absolute paths without dot segments.
 fn absolute(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    let paths = paths.iter().map(std::path::absolute);
-    Ok(paths
-        .map(|path| path.map(|path| normal_path(&path)))
-        .collect::<io::Result<_>>()?)
+    let paths = paths.iter().map(|path| {
+        let path = std::path::absolute(path)?;
+        // After a link, `..` is the parent of where it leads.
+        let has_parents = path.components().any(|it| it == Component::ParentDir);
+        let real = has_parents.then(|| path.canonicalize().ok()).flatten();
+        Ok(real.unwrap_or(path))
+    });
+    paths.collect()
 }
 
 /// A path as someone in the current directory would write it.

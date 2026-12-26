@@ -275,7 +275,7 @@ pub(super) fn relative(from: &[String], to: &[String]) -> Option<String> {
 }
 
 /// A path without dot segments.
-pub fn normal_path(path: &Path) -> PathBuf {
+pub(super) fn normal_path(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for component in path.components() {
         match component {

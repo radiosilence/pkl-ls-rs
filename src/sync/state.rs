@@ -4,6 +4,7 @@
 //! that came with its own would be able to run anything as soon as it is opened.
 
 use std::{
+    collections::BTreeSet,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io,
@@ -75,6 +76,19 @@ pub fn load(folder: &Path) -> Vec<Project> {
         })
     });
     projects.collect()
+}
+
+/// The projects in some directories and around them, whichever folder they were synced with. What
+/// was learnt last comes last.
+pub fn load_all(directories: &[PathBuf]) -> Vec<Project> {
+    let folders: BTreeSet<_> = directories.iter().flat_map(|it| it.ancestors()).collect();
+    let mut folders: Vec<_> = folders
+        .into_iter()
+        .filter_map(|folder| Some((fs::metadata(path(folder)).ok()?.modified().ok()?, folder)))
+        .collect();
+    folders.sort();
+    let folders = folders.into_iter();
+    folders.flat_map(|(_, folder)| load(folder)).collect()
 }
 
 /// Keeps the projects that are in a folder.
