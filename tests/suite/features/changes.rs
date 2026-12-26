@@ -195,6 +195,7 @@ fn imports_from_a_dependency_follow_inside_of_it() {
     let metadata = serde_json::json!({ "declaredDependencies": { "birds": uri } });
     let resolved = serde_json::json!({ "type": "local", "uri": uri, "path": "../birds" });
     editor.workspace.set_projects([Project {
+        text: String::new(),
         directory: editor.folder().join("app"),
         metadata: serde_json::from_value(metadata).unwrap(),
         resolved: [(
