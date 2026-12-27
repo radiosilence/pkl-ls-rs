@@ -45,6 +45,10 @@ pub use reference::Referenced;
 pub use scope::{Element, Lookup, Scope, Step, is_generator_body};
 pub use types::{Bindings, Type, TypeKind};
 
+/// How many things can wait for each other, so that no code overflows the stack of the server. A property that is
+/// another one's value takes two.
+const MAX_ACTIVE: usize = 10_000;
+
 pub struct Analysis<'a> {
     pub workspace: &'a Workspace,
     /// The project whose dependencies count.
@@ -143,9 +147,12 @@ impl<'a> Analysis<'a> {
         node.module() == self.base.module
     }
 
-    /// Computes something about a node, unless that is what is being done already.
+    /// Computes something about a node, unless that is what is being done already, or it is needed
+    /// for too much else that is.
     fn once<T>(&self, node: Node<'a>, task: Task, compute: impl FnOnce() -> T) -> Option<T> {
-        if !self.active.borrow_mut().insert((node, task)) {
+        if self.active.borrow().len() == MAX_ACTIVE
+            || !self.active.borrow_mut().insert((node, task))
+        {
             return None;
         }
         let result = compute();

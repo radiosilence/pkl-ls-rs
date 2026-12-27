@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **Code cannot crash the server by leading too far.** A chain of some 100,000 `local` properties, each the value of the one before, overflowed its stack. After about 5,000 the type is now `unknown`.
 - **What has no written type is shown with that of its value**, through as many modules as it takes, as with `Builtins.arbitre` in an `hk.pkl`, which was `unknown`. Completion, hints and going to definitions know it too. Problems are still found by written types alone, since a module that amends another can put any value there.
 
 ## 0.2.1

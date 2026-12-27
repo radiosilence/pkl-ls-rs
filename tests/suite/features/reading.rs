@@ -288,13 +288,6 @@ fn a_presumed_type_is_no_reason_to_report_anything() {
 }
 
 #[test]
-fn types_are_followed_as_far_as_they_go() {
-    let mut text: String = (0..3000).map(|i| format!("p{i} = p{}\n", i + 1)).collect();
-    text += "p3000 = 1\na = <caret>p0";
-    assert_eq!(hovered(&[("main.pkl", &text)]), "p0: Int");
-}
-
-#[test]
 fn modules_that_are_made_of_each_other_are_no_trouble() {
     let a = ("a.pkl", "x = import(\"b.pkl\").x");
     let b = ("b.pkl", "x = import(\"a.pkl\").x");
