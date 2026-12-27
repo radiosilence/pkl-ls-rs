@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.2.3
 
 ### Changed
 
 - **The README shows what it describes**, with pictures of hints, completion and signature help in Zed.
+
+### Internal
+
+- **Renovate alone updates dependencies.** Dependabot opened the same updates beside it.
 
 ## 0.2.2
 
