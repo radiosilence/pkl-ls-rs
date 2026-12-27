@@ -55,7 +55,7 @@ pub struct Analysis<'a> {
     /// The project whose dependencies count.
     pub project: Option<&'a Project>,
     pub base: Base<'a>,
-    /// The file to go by the values of, where there is no written type.
+    /// The file that is asked about, if values count where there is no written type.
     shown: Option<&'a File>,
     strict: OnceCell<Box<Self>>,
     caches: Caches<'a>,
@@ -81,6 +81,8 @@ struct Caches<'a> {
     imports: Cache<Node<'a>, Rc<[Import<'a>]>>,
     targets: Cache<Node<'a>, Option<Node<'a>>>,
     members: Cache<Node<'a>, Rc<Members<'a>>>,
+    modules: Cache<Node<'a>, Option<Node<'a>>>,
+    /// The properties that a module itself gives a value, by name.
     values: Cache<Node<'a>, Rc<FxHashMap<&'a str, Node<'a>>>>,
     superclasses: Cache<Node<'a>, Option<Node<'a>>>,
     type_names: Cache<Node<'a>, Option<Node<'a>>>,

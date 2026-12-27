@@ -299,6 +299,9 @@ fn a_value_counts_for_the_module_that_has_it() {
         ("x = (import(\"am.pkl\")).<caret>a", "a: \"x\""),
         ("import \"All.pkl\"\nx = All.more.<caret>a", "a: \"x\""),
         ("a = 1\nx = module.<caret>a", "a: Int"),
+        // Nothing can replace this null.
+        ("const <caret>n = null", "const n: Null"),
+        ("fixed <caret>n = null", "fixed n: Null"),
         // Where it is replaced.
         ("amends \"base.pkl\"\n<caret>a = true", "a: Boolean"),
         ("amends \"base.pkl\"\n<caret>c = 2", "c: Int|String"),
@@ -399,4 +402,14 @@ fn modules_that_are_made_of_each_other_are_no_trouble() {
         }
         editor.request().hover(editor.caret);
     }
+}
+
+#[test]
+fn a_module_that_is_made_of_itself_over_and_over_is_followed_once() {
+    let mut text = String::from("m0 = import(\"m.pkl\")\n");
+    for i in 1..40 {
+        text += &format!("m{i} = m{0}.m{0}\n", i - 1);
+    }
+    let main = "import \"m.pkl\"\na = 1\nx = m.m39.<caret>m0";
+    assert_eq!(hovered(&[("m.pkl", &text), ("main.pkl", main)]), "m0: m");
 }

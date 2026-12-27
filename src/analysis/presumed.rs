@@ -7,7 +7,7 @@
 
 use rustc_hash::FxHashMap;
 
-use super::{Analysis, Substitution, Task, Type};
+use super::{Analysis, Bindings, Substitution, Task, Type};
 use crate::syntax::{Kind, Node};
 
 impl<'a> Analysis<'a> {
@@ -39,7 +39,7 @@ impl<'a> Analysis<'a> {
             .is_some_and(|definition| definition.declared_type().is_some())
     }
 
-    /// The type of a member where it is written, if that depends on its module.
+    /// The type of a member for the module it is written in, if it depends on that.
     pub(super) fn late_bound_type(
         &self,
         member: Node<'a>,
@@ -48,18 +48,11 @@ impl<'a> Analysis<'a> {
         if !self.is_late_bound(member) {
             return None;
         }
-        let module = member.module();
-        let is_shown = self
-            .shown
-            .is_some_and(|file| file.tree.file() == member.tree().file());
-        if !is_shown {
-            return Some(self.strict().definition_type(member, substitution));
-        }
         if member.kind().is_method() {
             return Some(self.expr_type_with(member.value(), &substitution.bindings));
         }
         let name = member.name()?;
-        (!self.inherits_type(member)).then(|| self.type_of_value(module, name))
+        (!self.inherits_type(member)).then(|| self.type_of_value(member.module(), name))
     }
 
     /// The type a definition has where it is used.
@@ -86,12 +79,14 @@ impl<'a> Analysis<'a> {
 
     /// The type of the value that a module has for a property without a type.
     fn type_of_value(&self, module: Node<'a>, name: &str) -> Type<'a> {
-        let Some((owner, value)) = self.value_in(module, name) else {
+        let Some((owner, property)) = self.value_in(module, name) else {
             return Type::UNKNOWN;
         };
-        let ty = self.reading(module, owner).expr_type(value);
+        let ty = self
+            .reading(module, owner)
+            .expr_type_with(property.value(), &Bindings::default());
         // What is null at first is there to be replaced.
-        if ty.is(self.base.null) {
+        if ty.is(self.base.null) && !property.is_fixed_or_const() {
             Type::UNKNOWN
         } else {
             ty
@@ -103,7 +98,7 @@ impl<'a> Analysis<'a> {
         if owner == module { self } else { self.strict() }
     }
 
-    /// The value that a module has for a property, and the module that is in.
+    /// Where a property is last given a value, as a module has it, and the module that is in.
     fn value_in(&self, module: Node<'a>, name: &str) -> Option<(Node<'a>, Node<'a>)> {
         self.with_ancestors(module).into_iter().find_map(|owner| {
             let values = self.caches.values.get_or(owner, || {
@@ -111,7 +106,8 @@ impl<'a> Analysis<'a> {
                     .members()
                     .filter(|it| it.is(Kind::ClassProperty) && !it.is_local());
                 let values: FxHashMap<_, _> = properties
-                    .filter_map(|it| Some((it.name()?, it.value()?)))
+                    .filter(|it| it.value().is_some())
+                    .filter_map(|it| Some((it.name()?, it)))
                     .collect();
                 values.into()
             });
@@ -144,6 +140,12 @@ impl<'a> Analysis<'a> {
 
     /// The module that an expression is, if it is an unchanged one.
     fn module_of(&self, expr: Node<'a>) -> Option<Node<'a>> {
+        self.caches
+            .modules
+            .get_or(expr, || self.compute_module_of(expr))
+    }
+
+    fn compute_module_of(&self, expr: Node<'a>) -> Option<Node<'a>> {
         match expr.kind() {
             Kind::ImportExpr => self.import_target(expr),
             Kind::ModuleExpr => self.shown.map(|_| expr.module()),
@@ -162,8 +164,8 @@ impl<'a> Analysis<'a> {
                         return None;
                     }
                     let module = self.module_used(expr, property)?;
-                    let (owner, value) = self.value_in(module, property.name()?)?;
-                    self.reading(module, owner).module_of(value)
+                    let (owner, property) = self.value_in(module, property.name()?)?;
+                    self.reading(module, owner).module_of(property.value()?)
                 })?
             }
             _ => None,
