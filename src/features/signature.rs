@@ -75,7 +75,8 @@ impl<'a> Request<'a> {
         let own = self
             .analysis
             .definition_type(definition, &Substitution::default());
-        let ty = used_as.filter(|ty| !ty.is_unknown());
+        // Without a written type, where it is used says all there is to say.
+        let ty = used_as.filter(|ty| !ty.is_unknown() || definition.declared_type().is_none());
         let is_known_better = ty.as_ref().is_some_and(|ty| *ty != own);
         let written = definition.declared_type().filter(|written| {
             // What `this` is depends on where it is written, so it says little elsewhere.

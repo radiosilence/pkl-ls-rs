@@ -47,18 +47,27 @@ impl<'a> Request<'a> {
         {
             return self.describe_definition(module);
         }
-        let mention = subject.token.parent();
-        let ty = mention.and_then(|it| match it.kind() {
-            _ if definition.kind().is_type_def() => None,
-            kind if kind.is_access() => Some(self.analysis.expr_type(it)),
-            // What overrides a property without a type has a value of its own.
-            kind if kind.is_property() && it != definition => {
-                let ty = self.analysis.definition_type(it, &Substitution::default());
-                (definition.declared_type().is_none() && !ty.is_unknown()).then_some(ty)
-            }
-            _ => None,
-        });
+        let ty = self.type_there(definition, subject);
         self.describe(&self.signature(definition, ty), Some(definition))
+    }
+
+    /// The type of what is defined elsewhere where it is mentioned.
+    pub(super) fn type_there(
+        &self,
+        definition: Node<'a>,
+        subject: &Subject<'a>,
+    ) -> Option<Type<'a>> {
+        let mention = subject.token.parent()?;
+        match mention.kind() {
+            _ if definition.kind().is_type_def() => None,
+            kind if kind.is_access() => Some(self.analysis.expr_type(mention)),
+            // What replaces a value without a type has one of its own.
+            kind if kind.is_property() && definition.declared_type().is_none() => Some(
+                self.analysis
+                    .definition_type(mention, &Substitution::default()),
+            ),
+            _ => None,
+        }
     }
 
     pub(super) fn describe_definition(&self, definition: Node<'a>) -> String {

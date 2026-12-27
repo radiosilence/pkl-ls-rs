@@ -257,27 +257,126 @@ fn what_has_no_type_is_shown_with_that_of_its_value() {
     }
 }
 
-#[test]
-fn the_value_that_counts_is_the_last_one() {
-    let base = (
-        "base.pkl",
-        "open module base\na = 1\nb = a\nc: Int|String = 1",
+const CLASSES: &str = "class Step { glob: String; u = 1 }\nclass Other { glob: Int }\n";
+
+/// Modules that replace what others have.
+fn late_bound(main: &str) -> String {
+    let base = format!(
+        "open module base\n{CLASSES}a = 1\nb = a\nc: Int|String = 1\nn = null\n\
+         s = new Step {{ glob = \"q\" }}\nt = s\nfixed fs = new Step {{ glob = \"q\" }}\n\
+         function f() = a\nlocal l = 1\nk = l"
     );
-    let amending = ("amending.pkl", "amends \"base.pkl\"\na = \"x\"");
-    let extending = ("extending.pkl", "extends \"base.pkl\"\na = 1.5");
+    let base_uri = "base.pkl";
+    let amending = format!(
+        "amends \"{base_uri}\"\na = \"x\"\ns = new Other {{ glob = 1 }}\nn = missing.thing"
+    );
+    let extending = format!("extends \"{base_uri}\"\na = 1.5\ne = a");
+    let all = "more = import(\"am.pkl\")\nstep = (import(\"base.pkl\").s) { u = \"str\" }";
+    hovered(&[
+        ("base.pkl", &base),
+        ("am.pkl", &amending),
+        ("ex.pkl", &extending),
+        ("All.pkl", all),
+        ("main.pkl", main),
+    ])
+}
+
+#[test]
+fn a_value_counts_for_the_module_that_has_it() {
     for (main, expected) in [
         ("x = import(\"base.pkl\").<caret>a", "a: Int"),
+        ("x = import(\"base.pkl\").<caret>b", "b: Int"),
         ("x = import(\"base.pkl\").<caret>c", "c: Int|String"),
-        ("x = import(\"amending.pkl\").<caret>a", "a: \"x\""),
-        ("x = import(\"extending.pkl\").<caret>a", "a: Float"),
-        ("import \"amending.pkl\"\nx = amending.<caret>a", "a: \"x\""),
+        ("x = import(\"base.pkl\").<caret>f()", "function f(): Int"),
+        ("x = import(\"am.pkl\").<caret>a", "a: \"x\""),
+        ("x = import(\"am.pkl\").<caret>s", "s: Other"),
+        ("x = import(\"am.pkl\").<caret>k", "k: Int"),
+        ("x = import(\"ex.pkl\").<caret>a", "a: Float"),
+        ("x = import(\"ex.pkl\").<caret>e", "e: Float"),
+        ("import \"am.pkl\"\nx = am.<caret>a", "a: \"x\""),
+        // However it is reached.
+        ("local m = import(\"am.pkl\")\nx = m.<caret>a", "a: \"x\""),
+        ("x = (import(\"am.pkl\")).<caret>a", "a: \"x\""),
+        ("import \"All.pkl\"\nx = All.more.<caret>a", "a: \"x\""),
+        ("a = 1\nx = module.<caret>a", "a: Int"),
+        // Where it is replaced.
         ("amends \"base.pkl\"\n<caret>a = true", "a: Boolean"),
         ("amends \"base.pkl\"\n<caret>c = 2", "c: Int|String"),
         ("extends \"base.pkl\"\na = true\nd = <caret>a", "a: Boolean"),
+        (
+            "extends \"base.pkl\"\nc = 2\nd = <caret>c",
+            "c: Int | String",
+        ),
+        ("amends \"base.pkl\"\n<caret>s { glob = \"z\" }", "s: Step"),
+        (
+            "amends \"base.pkl\"\ns { <caret>glob = \"z\" }",
+            "glob: String",
+        ),
+        (
+            "extends \"base.pkl\"\nfixed fs { <caret>glob = \"z\" }",
+            "glob: String",
+        ),
     ] {
-        let hover = hovered(&[base, amending, extending, ("main.pkl", main)]);
-        assert_eq!(hover, expected, "{main}");
+        assert_eq!(late_bound(main), expected, "{main}");
     }
+}
+
+#[test]
+fn what_could_have_been_replaced_is_unknown() {
+    for (main, expected) in [
+        // These are made from what the module replaces.
+        ("x = import(\"am.pkl\").<caret>b", "b: unknown"),
+        ("x = import(\"am.pkl\").<caret>t", "t: unknown"),
+        ("x = import(\"am.pkl\").<caret>f()", "function f(): unknown"),
+        (
+            "import \"am.pkl\"\nx = (am) { a = 1.5 }.<caret>a",
+            "a: unknown",
+        ),
+        (
+            "import \"base.pkl\"\nlocal m: base = import(\"am.pkl\")\nx = m.<caret>a",
+            "a: \"x\"",
+        ),
+        (
+            "import \"base.pkl\"\nfunction f(m: base) = m.<caret>a",
+            "a: unknown",
+        ),
+        ("import \"All.pkl\"\nx = All.step.<caret>u", "u: unknown"),
+        // A value that is not known hides the one it replaces.
+        ("x = import(\"am.pkl\").<caret>n", "n: unknown"),
+        (
+            "amends \"base.pkl\"\n<caret>a = missing.thing",
+            "a: unknown",
+        ),
+        // Null is there to be replaced.
+        ("n = null\nz = if (n != null) <caret>n else 1", "n: unknown"),
+        // An object is of the written type, of which there is none.
+        (
+            "amends \"base.pkl\"\n<caret>s = new { glob = 1 }",
+            "s: unknown",
+        ),
+        ("amends \"am.pkl\"\na = super.<caret>a", "a: unknown"),
+        (
+            "open class A { x = 1 }\nclass B extends A { x = \"s\"; y = super.<caret>x }",
+            "x: unknown",
+        ),
+    ] {
+        assert_eq!(late_bound(main), expected, "{main}");
+    }
+}
+
+#[test]
+fn completion_knows_what_a_value_was_replaced_with() {
+    let mut editor = Editor::empty();
+    editor.write("base.pkl", "a = 1\nb = a");
+    editor.write("am.pkl", "amends \"base.pkl\"\na = \"x\"");
+    editor.write("main.pkl", "import \"am.pkl\"\nx = am.<caret>");
+    let details: Vec<_> = editor
+        .completion()
+        .into_iter()
+        .filter(|item| ["a", "b"].contains(&item.label.as_str()))
+        .filter_map(|item| item.detail)
+        .collect();
+    assert_eq!(details, ["\"x\"", "unknown"]);
 }
 
 /// Another module could give it any other value.

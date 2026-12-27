@@ -1,6 +1,6 @@
 //! The types of definitions, and those that are written out.
 
-use super::{Analysis, Bindings, Element, Task, Type, TypeKind, Value, scope::is_generator_body};
+use super::{Analysis, Bindings, Task, Type, TypeKind, Value, scope::is_generator_body};
 use crate::syntax::{Kind, Node};
 
 /// What to put in for parts of a type as it is written.
@@ -170,13 +170,16 @@ impl<'a> Analysis<'a> {
         infers: bool,
     ) -> Type<'a> {
         let bindings = &substitution.bindings;
+        if infers && let Some(ty) = self.late_bound_type(node, substitution) {
+            return ty;
+        }
         match node.kind() {
             Kind::Module => self.module_type(node, self.file(node).short_name()),
             Kind::Class => Type::class(node),
             Kind::TypeAlias => self.alias_type(node, Vec::new()),
             kind if kind.is_method() => match node.declared_type() {
                 Some(result) => self.type_of(Some(result), substitution),
-                None if infers && (self.presumes || !self.is_overridable(node)) => {
+                None if infers && !self.is_overridable(node) => {
                     self.expr_type_with(node.value(), bindings)
                 }
                 None => Type::UNKNOWN,
@@ -211,23 +214,11 @@ impl<'a> Analysis<'a> {
         {
             return self.expr_type_with(Some(value), &substitution.bindings);
         }
-        let presumed = || {
-            let value = property.value().filter(|_| infers && self.presumes);
-            self.expr_type_with(value, &substitution.bindings)
-        };
         let Some(name) = property.name().filter(|_| !self.is_definition(property)) else {
-            return presumed();
+            return Type::UNKNOWN;
         };
         // It has the type of the property it overrides.
         let this = self.this_type(property, &substitution.bindings);
-        let is_untyped = || match self.find_member(&this, name, true) {
-            Some(Element::Node(overridden)) => overridden.declared_type().is_none(),
-            Some(Element::Referenced(_)) => false,
-            None => true,
-        };
-        if infers && self.presumes && is_untyped() {
-            return presumed();
-        }
         let mut query = self.query(name, None, this.clone());
         query.keeps_variables = substitution.keeps_variables;
         self.member_type(&this, true, query)

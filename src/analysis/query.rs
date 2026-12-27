@@ -218,71 +218,10 @@ impl<'a> Query<'_, 'a> {
                 Type::generic(base.type_alias, vec![alias])
             }
             kind if kind.is_method() => self.result_type(node, bindings),
-            kind if kind.is_property()
-                && self.analysis.presumes
-                && node.declared_type().is_none() =>
-            {
-                self.analysis
-                    .definition_type(self.latest(node), &self.substitution(bindings))
-            }
             _ => self
                 .analysis
-                .definition_type(node, &self.substitution(bindings)),
+                .type_in_use(self.access, node, &self.substitution(bindings)),
         }
-    }
-
-    /// Where a property without a type was last given a value, as seen from the access.
-    fn latest(&self, property: Node<'a>) -> Node<'a> {
-        let receiver = self.analysis.to_class(&self.receiver);
-        let receiver = receiver.and_then(|ty| match ty.kind {
-            TypeKind::Class(class, _) => Some(class),
-            TypeKind::Module(module, _) => Some(module),
-            _ => None,
-        });
-        // What amends a module has the type of that module, so its own values are found by name.
-        let imported = self
-            .access
-            .filter(|access| access.is(Kind::QualifiedAccess))
-            .and_then(Node::expr)
-            .and_then(|before| match before.kind() {
-                Kind::ImportExpr => self.analysis.import_target(before),
-                kind if kind.is_access() => self.analysis.access_target(before)?.node(),
-                _ => None,
-            });
-        let module = self.access.map(Node::module);
-        let is_same = |owner: &Node<'a>| {
-            let members = self.analysis.members(*owner);
-            members.properties.get(self.name) == Some(&property)
-        };
-        let owner = [imported, receiver, module]
-            .into_iter()
-            .flatten()
-            .find(is_same);
-        let Some(owner) = owner else {
-            return property;
-        };
-        // The members of what amends a module are those of that module.
-        if !owner.is_amends()
-            && let Some(latest) = self
-                .analysis
-                .members(owner)
-                .latest_properties
-                .get(self.name)
-            && latest.value().is_some()
-        {
-            return *latest;
-        }
-        let ancestors = self.analysis.with_ancestors(owner);
-        ancestors
-            .into_iter()
-            .flat_map(Node::members)
-            .find(|member| {
-                member.kind().is_property()
-                    && !member.is_local()
-                    && member.name() == Some(self.name)
-                    && member.value().is_some()
-            })
-            .unwrap_or(property)
     }
 
     /// The type of what a method returns when it is called as in the access.
@@ -332,7 +271,7 @@ impl<'a> Query<'_, 'a> {
             bindings.with(inferred)
         };
         self.analysis
-            .definition_type(method, &self.substitution(&bindings))
+            .type_in_use(self.access, method, &self.substitution(&bindings))
     }
 
     /// Works out type parameters from what is passed for a parameter, which is

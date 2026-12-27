@@ -26,13 +26,18 @@ impl<'a> Request<'a> {
 
     /// Where the class of a value is defined.
     pub fn type_definition(&self, position: Position) -> Vec<LocationLink> {
+        let subject = self.subject(self.offset(position));
         self.links_to(position, |target| match target {
             Target::Element(Element::Node(node)) if node.kind().is_type_def() => vec![*node],
             Target::Element(Element::Node(node)) => {
-                let ty = self
-                    .analysis
-                    .definition_type(*node, &Substitution::default());
-                self.classes_of(&ty)
+                let there = subject
+                    .as_ref()
+                    .filter(|_| node.declared_type().is_none())
+                    .and_then(|subject| self.type_there(*node, subject));
+                self.classes_of(&there.unwrap_or_else(|| {
+                    self.analysis
+                        .definition_type(*node, &Substitution::default())
+                }))
             }
             Target::Element(Element::Referenced(referenced)) => {
                 self.classes_of(&referenced.ty.argument(1))

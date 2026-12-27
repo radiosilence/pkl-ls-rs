@@ -131,8 +131,10 @@ fn columns_are_counted_in_what_the_editor_prefers() {
 #[test]
 fn it_goes_on_after_code_that_leads_too_far() {
     let mut client = Setup::default().start();
-    let mut text: String = (0..6000).map(|i| format!("p{i} = p{}\n", i + 1)).collect();
-    text += "p6000 = 1";
+    let mut text: String = (0..12_000)
+        .map(|i| format!("p{i} = p{}\n", i + 1))
+        .collect();
+    text += "p12000 = 1";
     let uri = client.open("main.pkl", &text);
     let mut hover = |line| {
         let hover = client.at("textDocument/hover", &uri, line, 0);
@@ -140,5 +142,5 @@ fn it_goes_on_after_code_that_leads_too_far() {
         text.lines().nth(1).unwrap().to_owned()
     };
     assert_eq!(hover(0), "p0: unknown");
-    assert_eq!(hover(5000), "p5000: Int");
+    assert_eq!(hover(11_000), "p11000: Int");
 }
