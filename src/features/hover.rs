@@ -4,7 +4,7 @@ use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
 use super::{Request, Subject, Target};
 use crate::{
-    analysis::{Deprecation, Element, Type},
+    analysis::{Deprecation, Element, Substitution, Type},
     syntax::{Kind, Node},
     workspace::File,
 };
@@ -47,11 +47,27 @@ impl<'a> Request<'a> {
         {
             return self.describe_definition(module);
         }
-        let access = subject.token.parent().filter(|it| it.kind().is_access());
-        let ty = access
-            .filter(|_| !definition.kind().is_type_def())
-            .map(|access| self.analysis.expr_type(access));
+        let ty = self.type_there(definition, subject);
         self.describe(&self.signature(definition, ty), Some(definition))
+    }
+
+    /// The type of what is defined elsewhere where it is mentioned.
+    pub(super) fn type_there(
+        &self,
+        definition: Node<'a>,
+        subject: &Subject<'a>,
+    ) -> Option<Type<'a>> {
+        let mention = subject.token.parent()?;
+        match mention.kind() {
+            _ if definition.kind().is_type_def() => None,
+            kind if kind.is_access() => Some(self.analysis.expr_type(mention)),
+            // What replaces a value without a type has one of its own.
+            kind if kind.is_property() && definition.declared_type().is_none() => Some(
+                self.analysis
+                    .definition_type(mention, &Substitution::default()),
+            ),
+            _ => None,
+        }
     }
 
     pub(super) fn describe_definition(&self, definition: Node<'a>) -> String {

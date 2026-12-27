@@ -54,7 +54,7 @@ fn a_modifier_is_given_to_a_module_with_its_name_in_backticks() {
     let path = editor.write("my-base.pkl", "foo = 1");
     editor.write("main.pkl", r#"extends "my-base.pkl""#);
     let request = editor.request();
-    let found = diagnostics::check(&request.analysis, request.file);
+    let found = diagnostics::check(request.analysis.workspace, request.file);
     let edits: Vec<_> = found
         .iter()
         .flat_map(|problem| &problem.fixes)

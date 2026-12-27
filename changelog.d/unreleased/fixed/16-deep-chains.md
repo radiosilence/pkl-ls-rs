@@ -1,0 +1,1 @@
+- **Code cannot crash the server by leading too far.** A chain of some 100,000 `local` properties, each the value of the one before, overflowed its stack. After some thousands the type is now `unknown`.

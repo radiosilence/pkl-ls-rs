@@ -73,7 +73,7 @@ pub struct Request<'a> {
 impl<'a> Request<'a> {
     pub fn new(workspace: &'a Workspace, file: &'a File, client: &'a Client) -> Self {
         Self {
-            analysis: Analysis::new(workspace, file),
+            analysis: Analysis::presuming(workspace, file),
             file,
             client,
         }

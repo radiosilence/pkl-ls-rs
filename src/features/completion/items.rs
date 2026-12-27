@@ -30,6 +30,8 @@ pub(super) enum Rank {
 /// A list under construction.
 pub(super) struct Items<'r, 'a> {
     pub request: &'r Request<'a>,
+    /// The access that is being completed, if it is known to be one.
+    pub access: Option<Node<'a>>,
     /// What was put into the module to read it, which its file does not have.
     insertion: Range<usize>,
     list: Vec<CompletionItem>,
@@ -41,6 +43,7 @@ impl<'r, 'a> Items<'r, 'a> {
     pub fn new(request: &'r Request<'a>, insertion: Range<usize>) -> Self {
         Self {
             request,
+            access: None,
             insertion,
             list: Vec::new(),
             labels: FxHashSet::default(),
@@ -180,7 +183,7 @@ impl<'r, 'a> Items<'r, 'a> {
         let substitution = Substitution::of(bindings.clone());
         self.request
             .analysis
-            .definition_type(definition, &substitution)
+            .type_in_use(self.access, definition, &substitution)
             .to_string()
     }
 

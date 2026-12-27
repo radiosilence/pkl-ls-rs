@@ -13,7 +13,6 @@ use clap::Args;
 
 use super::{absolute, count, modules, position, print, shown};
 use crate::{
-    analysis::Analysis,
     diagnostics::{self, Severity},
     fetch::{self, Fetched},
     readers::{self, Readers},
@@ -145,8 +144,7 @@ fn problems_of(workspace: &Workspace, place: &Place) -> Vec<Problem> {
             group: None,
         }];
     };
-    let analysis = Analysis::new(workspace, file);
-    let found = diagnostics::check(&analysis, file);
+    let found = diagnostics::check(workspace, file);
     let mut problems: Vec<_> = found
         .into_iter()
         .map(|problem| Problem {

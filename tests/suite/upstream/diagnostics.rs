@@ -3,7 +3,6 @@
 use std::fmt::Write;
 
 use pkl_ls::{
-    analysis::Analysis,
     diagnostics::{self, Diagnostic},
     syntax::Encoding,
     workspace::{File, Place, Workspace},
@@ -16,8 +15,7 @@ fn every_problem_is_reported() {
     snippets::check("diagnostics", |path, _| {
         let workspace = Workspace::new(Vec::new());
         let file = workspace.module(&Place::disk(path)).unwrap();
-        let analysis = Analysis::new(&workspace, file);
-        render(file, &diagnostics::check(&analysis, file))
+        render(file, &diagnostics::check(&workspace, file))
     });
 }
 

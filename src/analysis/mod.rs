@@ -16,6 +16,7 @@ mod members;
 mod named;
 mod names;
 mod operators;
+mod presumed;
 mod query;
 mod reference;
 mod relations;
@@ -45,11 +46,18 @@ pub use reference::Referenced;
 pub use scope::{Element, Lookup, Scope, Step, is_generator_body};
 pub use types::{Bindings, Type, TypeKind};
 
+/// How many things can wait for each other, so that no code overflows the stack of the server.
+/// A property that is another one's value takes one or two.
+const MAX_ACTIVE: usize = 10_000;
+
 pub struct Analysis<'a> {
     pub workspace: &'a Workspace,
     /// The project whose dependencies count.
     pub project: Option<&'a Project>,
     pub base: Base<'a>,
+    /// The file that is asked about, if values count where there is no written type.
+    shown: Option<&'a File>,
+    strict: OnceCell<Box<Self>>,
     caches: Caches<'a>,
     /// What is being computed, to notice when that needs itself.
     active: RefCell<FxHashSet<(Node<'a>, Task)>>,
@@ -65,6 +73,7 @@ enum Task {
     Expected,
     Expr,
     Members,
+    Module,
 }
 
 #[derive(Default)]
@@ -72,6 +81,9 @@ struct Caches<'a> {
     imports: Cache<Node<'a>, Rc<[Import<'a>]>>,
     targets: Cache<Node<'a>, Option<Node<'a>>>,
     members: Cache<Node<'a>, Rc<Members<'a>>>,
+    modules: Cache<Node<'a>, Option<Node<'a>>>,
+    /// The properties that a module itself gives a value, by name.
+    values: Cache<Node<'a>, Rc<FxHashMap<&'a str, Node<'a>>>>,
     superclasses: Cache<Node<'a>, Option<Node<'a>>>,
     type_names: Cache<Node<'a>, Option<Node<'a>>>,
     recursive_aliases: Cache<Node<'a>, bool>,
@@ -112,12 +124,24 @@ impl<K: Copy + Eq + Hash, V: Clone> Cache<K, V> {
 impl<'a> Analysis<'a> {
     pub fn new(workspace: &'a Workspace, file: &'a File) -> Self {
         Self {
+            shown: None,
+            strict: OnceCell::new(),
             workspace,
             project: workspace.project_of(&file.place),
             base: Base::find(workspace),
             caches: Caches::default(),
             active: RefCell::default(),
             depth: Cell::new(0),
+        }
+    }
+
+    /// One that takes what has no written type to have that of its value. What amends or extends a
+    /// module can give it any other, so this is for showing what there is and not for finding
+    /// mistakes.
+    pub fn presuming(workspace: &'a Workspace, file: &'a File) -> Self {
+        Self {
+            shown: Some(file),
+            ..Self::new(workspace, file)
         }
     }
 
@@ -131,9 +155,12 @@ impl<'a> Analysis<'a> {
         node.module() == self.base.module
     }
 
-    /// Computes something about a node, unless that is what is being done already.
+    /// Computes something about a node, unless that is what is being done already, or it is needed
+    /// for too much else that is.
     fn once<T>(&self, node: Node<'a>, task: Task, compute: impl FnOnce() -> T) -> Option<T> {
-        if !self.active.borrow_mut().insert((node, task)) {
+        if self.active.borrow().len() == MAX_ACTIVE
+            || !self.active.borrow_mut().insert((node, task))
+        {
             return None;
         }
         let result = compute();

@@ -136,7 +136,7 @@ impl<'a> Items<'_, 'a> {
         let ty = self
             .request
             .analysis
-            .definition_type(property, &substitution);
+            .type_in_use(None, property, &substitution);
         let item = CompletionItem {
             detail: Some(ty.to_string()),
             ..self.name(name, CompletionItemKind::PROPERTY)

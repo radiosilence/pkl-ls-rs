@@ -17,7 +17,7 @@ pub const DOWNLOAD_PACKAGE: &str = "pkl.downloadPackage";
 
 impl<'a> Request<'a> {
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
-        diagnostics::check(&self.analysis, self.file)
+        diagnostics::check(self.analysis.workspace, self.file)
             .iter()
             .map(|problem| self.diagnostic(problem))
             .collect()
@@ -46,7 +46,7 @@ impl<'a> Request<'a> {
     /// What can be done about the problems in some part of the module.
     pub fn code_actions(&self, range: Range) -> Vec<CodeAction> {
         let (start, end) = (self.offset(range.start), self.offset(range.end));
-        let problems = diagnostics::check(&self.analysis, self.file);
+        let problems = diagnostics::check(self.analysis.workspace, self.file);
         let is_there = |problem: &&diagnostics::Diagnostic<'a>| {
             problem.range.start <= end && start <= problem.range.end
         };

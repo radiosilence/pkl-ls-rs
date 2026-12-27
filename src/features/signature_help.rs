@@ -54,9 +54,9 @@ impl<'a> Request<'a> {
                 documentation: None,
             });
         }
-        let result: Type<'_> = self
-            .analysis
-            .definition_type(method, &Substitution::default());
+        let result: Type<'_> =
+            self.analysis
+                .type_in_use(Some(call.access), method, &Substitution::default());
         label.push_str(&format!("): {result}"));
         // Everything after the parameters before it goes into the last of `VarArgs`.
         let last = method.parameters().last();

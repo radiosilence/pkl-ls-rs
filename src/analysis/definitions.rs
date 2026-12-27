@@ -170,6 +170,9 @@ impl<'a> Analysis<'a> {
         infers: bool,
     ) -> Type<'a> {
         let bindings = &substitution.bindings;
+        if infers && let Some(ty) = self.late_bound_type(node, substitution) {
+            return ty;
+        }
         match node.kind() {
             Kind::Module => self.module_type(node, self.file(node).short_name()),
             Kind::Class => Type::class(node),

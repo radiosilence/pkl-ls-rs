@@ -1,0 +1,1 @@
+- **What has no written type is shown with that of its value**, through as many modules as it takes, as with `Builtins.arbitre` in an `hk.pkl`, which was `unknown`. Completion, hints and going to definitions know it too. It stays `unknown` where another module can have replaced the value, and problems are still found by written types alone.

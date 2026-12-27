@@ -11,6 +11,7 @@ use crate::{
 impl<'a> Items<'_, 'a> {
     /// Adds what an expression can be where `position` is.
     pub fn add_names(&mut self, position: Node<'a>) {
+        self.access = Some(position);
         let analysis = &self.request.analysis;
         let expected = analysis.expected_type(position, &Bindings::default());
         self.add_literals(&expected);
@@ -36,6 +37,7 @@ impl<'a> Items<'_, 'a> {
 
     /// Adds the members of what an access is to be of.
     pub fn add_members(&mut self, access: Node<'a>) {
+        self.access = Some(access);
         let analysis = &self.request.analysis;
         let receiver = analysis.receiver_type(access, &Bindings::default());
         self.add_members_of(&analysis.non_null(&receiver));

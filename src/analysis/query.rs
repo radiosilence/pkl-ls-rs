@@ -220,7 +220,7 @@ impl<'a> Query<'_, 'a> {
             kind if kind.is_method() => self.result_type(node, bindings),
             _ => self
                 .analysis
-                .definition_type(node, &self.substitution(bindings)),
+                .type_in_use(self.access, node, &self.substitution(bindings)),
         }
     }
 
@@ -271,7 +271,7 @@ impl<'a> Query<'_, 'a> {
             bindings.with(inferred)
         };
         self.analysis
-            .definition_type(method, &self.substitution(&bindings))
+            .type_in_use(self.access, method, &self.substitution(&bindings))
     }
 
     /// Works out type parameters from what is passed for a parameter, which is

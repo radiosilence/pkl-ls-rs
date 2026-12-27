@@ -184,3 +184,34 @@ fn what_no_type_declares_is_not_renamed() {
         "foo = new Dynamic { local baz = 1; b = baz }",
     );
 }
+
+#[test]
+fn a_member_is_renamed_in_every_module_that_amends_its_object() {
+    let mut editor = Editor::empty();
+    editor.write(
+        "base.pkl",
+        "class Step { glob: String }\nclass Other { glob: Int }\ns = new Step { glob = \"q\" }\nt = s",
+    );
+    editor.write(
+        "other.pkl",
+        "amends \"base.pkl\"\ns = new Other { glob = 1 }",
+    );
+    editor.write("use.pkl", "x = import(\"other.pkl\").t.glob");
+    for name in ["x.pkl", "y.pkl"] {
+        editor.write(name, "amends \"base.pkl\"\ns { gl<caret>ob = \"z\" }");
+    }
+    let renamed = rename(&editor, "path").unwrap();
+    let file = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+    assert_eq!(
+        renamed,
+        [
+            file(
+                "base.pkl",
+                "class Step { path: String }\nclass Other { glob: Int }\n\
+                 s = new Step { path = \"q\" }\nt = s"
+            ),
+            file("x.pkl", "amends \"base.pkl\"\ns { path = \"z\" }"),
+            file("y.pkl", "amends \"base.pkl\"\ns { path = \"z\" }"),
+        ]
+    );
+}
