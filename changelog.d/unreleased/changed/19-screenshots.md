@@ -1,0 +1,1 @@
+- **The README shows what it describes**, with pictures of hints, completion and signature help in Zed.

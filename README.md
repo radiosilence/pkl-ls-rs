@@ -45,6 +45,16 @@ Projects with dependencies also need [`pkl`](https://pkl-lang.org/main/current/p
 
 ## What it does
 
+Types that are not written down are shown among the code, in Zed here:
+
+![A Pkl module in Zed. The types of its properties, of the parameters of its functions and of the variables of a for generator are shown in grey, as are the names of a method's parameters](docs/hints.png)
+
+They are worked out through as many modules as it takes, and a method says what it takes while you call it:
+
+| Completion and hover | Signature help |
+| --- | --- |
+| ![A pop-up says that Builtins.actionlint, from a module of hk's, is a Step, above a list of completions with their types](docs/completion.png) | ![A pop-up shows the parameters, result and documentation of String.replaceFirst, with the second parameter in bold](docs/signature.png) |
+
 Everything pkl-lsp does, and:
 
 - **References**, across the workspace, and highlights of the same thing in a module. They follow what a name means, so two properties with the same name in two classes are two things.

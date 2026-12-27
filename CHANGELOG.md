@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The README shows what it describes**, with pictures of hints, completion and signature help in Zed.
+
 ## 0.2.2
 
 ### Fixed
